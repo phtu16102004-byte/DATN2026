@@ -2,6 +2,8 @@
 
 ## Laptop
 
+Thử nghiệm chạy trên laptop cùng model, cùng cấu hình với bảng dưới; phiên bản phần mềm lấy từ venv dự án.
+
 ### Phần cứng và hệ điều hành
 | Thành phần | Thông số |
 |---|---|
@@ -56,7 +58,9 @@ torch 2.14.1 (bản CPU), torchvision 0.29.1, opencv-python 5.0.0.93, numpy 2.5.
 
 ## Camera
 
-Camera USB cắm vào Raspberry Pi 4 (driver `uvcvideo`, tên thiết bị "USB Composite Device: USB Camer").
+Loại camera: 3 × webcam USB VOVOVA Webcam Máy Tính 1080p/720p.
+
+3 camera USB cắm vào Raspberry Pi 4 (driver `uvcvideo`, tên thiết bị "USB Composite Device: USB Camer").
 Định dạng hỗ trợ: MJPG 1920x1080 / 1280x720 / 640x480 / 640x360 / 352x288 @ 30 hoặc 25 fps;
 YUYV 640x480 / 640x360 / 352x288 / 320x240 @ 30 fps.
 
@@ -66,5 +70,18 @@ YUYV 640x480 / 640x360 / 352x288 / 320x240 @ 30 fps.
 | /dev/video1 | Camera USB thứ 1 (cổng 1.1) | nút metadata, không lấy ảnh | — |
 | /dev/video2 | Camera USB thứ 2 (cổng 1.4) | luồng ảnh chính | |
 | /dev/video3 | Camera USB thứ 2 (cổng 1.4) | nút metadata, không lấy ảnh | — |
+| /dev/video4 | Camera USB thứ 3 (cổng 1.2) | luồng ảnh chính | |
+| /dev/video5 | Camera USB thứ 3 (cổng 1.2) | nút metadata, không lấy ảnh | — |
+
+Độ phân giải sử dụng theo vai trò:
+
+| Vai trò | Độ phân giải thu | Ghi chú |
+|---|---|---|
+| Cổng vào | 1280x720, MJPG | `CAMERA_SIZE` trong `pi/pi_config.py` |
+| Cổng ra | 1280x720, MJPG | `CAMERA_SIZE` trong `pi/pi_config.py` |
+| Giám sát ô đỗ (từ trên xuống) | 640x480, MJPG | `CAM_SIZE`, `CAM_FOURCC` trong `pi/parking_slots.py`; ảnh được nắn phối cảnh thành 500x460 px (`BOARD_W` × `BOARD_H` = 50 × 46 cm, `SCALE` = 10 px/cm trong `pi/parking_slots.py`) |
+
+Cả 3 camera cùng loại (USB ID 4c4a:4a55), không có số serial riêng; số /dev/videoN có thể đổi sau khi khởi động lại,
+chỉ cổng USB vật lý (1.1 / 1.2 / 1.4) là cố định.
 
 Các thiết bị /dev/video10–16, 18–23, 31 là bộ mã hóa/giải mã và ISP nội bộ của Raspberry Pi, không phải camera.
