@@ -29,9 +29,15 @@ SERVO_OPEN_ANGLE = 90   # góc khi mở barrier
 # Servo bị rung/giật: sudo apt install pigpio, sudo systemctl enable --now pigpiod,
 # rồi chạy với biến môi trường GPIOZERO_PIN_FACTORY=pigpio
 
-# --- Camera đọc biển số ---
-CAMERA_BACKEND = "opencv"             # "opencv" (webcam USB) hoặc "picamera2" (camera CSI)
-CAMERA_INDEX = {"in": 0, "out": 2}    # chỉ số camera của cổng vào và cổng ra (dùng chung 1 camera số 0)
+# --- Camera ---
+# 3 camera USB cùng loại, không có số serial: số /dev/videoN có thể đổi sau khi khởi động lại.
+# Dùng đường dẫn cố định theo CỔNG USB VẬT LÝ (/dev/v4l/by-path/...), cắm đúng cổng:
+#   cổng 1.1 = cổng vào, cổng 1.4 = cổng ra, cổng 1.2 = camera từ trên xuống. Vẫn chấp nhận số như cũ (vd 0, 2, 4).
+CAM_BY_PATH = "/dev/v4l/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:{port}:1.0-video-index0"
+CAMERA_BACKEND = "opencv"             # "opencv" (webcam USB) hoặc "picamera2" (camera CSI, chỉ dùng số)
+CAMERA_INDEX = {"in": CAM_BY_PATH.format(port="1.1"),    # camera cổng vào và cổng ra của pi_gate.py
+                "out": CAM_BY_PATH.format(port="1.4")}   # (in == out -> hai cổng dùng chung 1 camera)
+CAMERA_TOP = CAM_BY_PATH.format(port="1.2")              # camera từ trên xuống: --source mặc định của parking_hybrid.py
 CAMERA_SIZE = (1280, 720)
 # Vùng cắt quanh biển trước khi gửi (tỉ lệ 0-1 theo khung hình: x1, y1, x2, y2).
 # Camera cố định nên biển luôn ở một chỗ -> cắt sẵn giúp OCR đọc chính xác hơn. None = gửi cả khung.

@@ -381,7 +381,8 @@ def monitor(args):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["calibrate", "slots", "monitor"])
-    ap.add_argument("--source", default="0")
+    ap.add_argument("--source", default=ps.default_source(),
+                    help="camera (so hoac /dev/...), video, URL, anh; mac dinh CAMERA_TOP trong pi_config.py")
     ap.add_argument("--board", default=None, help="kich thuoc nen RONGxCAO (cm)")
     ap.add_argument("--model", default="best_car.pt", help="Mac dinh dung best_car.pt")
     ap.add_argument("--keep", default="",

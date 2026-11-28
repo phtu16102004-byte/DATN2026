@@ -77,23 +77,25 @@ Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-9
 # Trên Pi (thư mục smart_parking/pi)
 python parking_hybrid.py calibrate --source 0          # bãi trống, bấm 4 góc, s = lưu
 python parking_hybrid.py slots --source 0 --board 50x46 # chọn 6 ô (2 góc/ô)
-python parking_hybrid.py monitor --source 4 --serve [--no-gui] [--model best_car.pt] [--keep car] [--port 5001]
-       [--imgsz 416] [--conf 0.85] [--cover 0.35] [--iou 0.15]   # camera nhìn từ trên xuống (hiện là /dev/video4)
-python parking_slots.py monitor --source 4 --serve [--no-gui]   # chỉ ROI, không YOLO
+python parking_hybrid.py monitor --serve [--no-gui] [--source ...] [--model best_car.pt] [--keep car] [--port 5001]
+       [--imgsz 416] [--conf 0.85] [--cover 0.35] [--iou 0.15]   # --source mặc định = CAMERA_TOP (USB 1.2)
+python parking_slots.py monitor --serve [--no-gui] [--source ...]   # chỉ ROI, không YOLO
 GPIOZERO_PIN_FACTORY=lgpio python pi_gate.py [--alpr server|local|auto] [--server URL] [--model best.pt]
 python pi_gate.py --sim [--alpr ...] [--server http://127.0.0.1:5000/recognize]   # giả lập: gõ "in anh.jpg" / "out anh.jpg"
 # Trên laptop (smart_parking)
 python server_alpr.py      # env: MODEL_PATH, DET_CONF, PLATE_CLASS, DEBUG_DIR, EXTRA_PASSES
 python pi_client_test.py anh.jpg
 ```
-`--source`: số camera, file video, URL hoặc ảnh tĩnh. Phím OpenCV: r = chụp lại nền, q = thoát.
+`--source`: số camera, đường dẫn /dev/... (by-path), file video, URL hoặc ảnh tĩnh; camera (số hoặc /dev/...) được ép MJPG.
+Camera theo CỔNG USB cố định (số /dev/videoN đổi sau khi khởi động lại): 1.1 = cổng vào, 1.4 = cổng ra, 1.2 = từ trên xuống. Phím OpenCV: r = chụp lại nền, q = thoát.
 
 ## Tham số / ngưỡng quan trọng
 - `pi/pi_config.py` (ALPR): `SERVER_URL`=http://192.168.137.1:5000/recognize, `ALPR_MODE`="server", `SERVER_TIMEOUT`=3,
   `SEND_MAX_WIDTH`=1280, `ALPR_RETRY_SERVER`=30, `ALPR_PRELOAD`="on_offline" (|"startup"|"lazy"), `SERVER_HEALTH_EVERY`=5.
 - `pi/pi_config.py` (ô đỗ): `SLOTS_URL`=http://127.0.0.1:5001/slots, `SLOTS_TIMEOUT`=1.0, `SLOTS_POLL`=1.0, `SLOTS_STALE`=10.0.
 - `pi/pi_config.py`: `PIN_IR_IN`=22, `PIN_IR_OUT`=23, `PIN_SERVO_IN`=12, `PIN_SERVO_OUT`=13, `IR_ACTIVE_LOW`,
-  `SERVO_CLOSED_ANGLE`=0, `SERVO_OPEN_ANGLE`=90, `CAMERA_BACKEND`, `CAMERA_INDEX`={in:0,out:2}, `CAMERA_SIZE`=1280x720,
+  `SERVO_CLOSED_ANGLE`=0, `SERVO_OPEN_ANGLE`=90, `CAMERA_BACKEND`, `CAM_BY_PATH` (mẫu /dev/v4l/by-path/...usb-0:{port}:1.0-video-index0),
+  `CAMERA_INDEX`={in: USB 1.1, out: USB 1.4} (nhận cả số), `CAMERA_TOP`=USB 1.2, `CAMERA_SIZE`=1280x720,
   `PLATE_ROI`, `REGISTERED`=[], `TOTAL_SLOTS`=6, `FEE_PER_MINUTE`=500, `FREE_MINUTES`=0, `DB_FILE`,
   `DEBOUNCE_SECONDS`=0.4, `MAX_ATTEMPTS`=3, `RETRY_DELAY`=0.5, `BARRIER_OPEN_SECONDS`=6, `CLOSE_DELAY`=1,
   `CLEAR_STABLE`=0.5, `DENY_CLEAR_TIMEOUT`=15, `COOLDOWN`=2.

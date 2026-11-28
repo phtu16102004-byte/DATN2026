@@ -287,6 +287,12 @@ def img_to_jpeg(frame):
     return buf.tobytes() if ok else None
 
 
+def cam_label(idx):
+    """Nhãn ngắn cho camera: /dev/v4l/by-path/...-usb-0:1.2:1.0-video-index0 -> "USB 1.2"; số -> chính nó."""
+    m = re.search(r"usb(?:v2)?-\d+:([\d.]+):", str(idx))
+    return f"USB {m.group(1)}" if m else str(idx)
+
+
 def make_placeholder(text="NO CAMERA"):
     img = np.zeros((360, 640, 3), dtype=np.uint8)
     img[:] = (40, 45, 55)
@@ -297,10 +303,13 @@ def make_placeholder(text="NO CAMERA"):
 # ---------- Bộ đọc Camera chạy nền (Hỗ trợ Live Stream + Chụp ảnh không xung đột) ----------
 class CameraStream:
     def __init__(self, idx, backend="opencv", size=(640, 480)):
+        if str(idx).isdigit():
+            idx = int(idx)                      # "2" trong cấu hình -> 2
         self.idx = idx
+        self.name = cam_label(idx)
         self.backend = backend
         self.size = size
-        self.frame = make_placeholder(f"CAM {idx} STARTING...")
+        self.frame = make_placeholder(f"CAM {self.name} STARTING...")
         self.last_ok = 0.0                      # thời điểm nhận khung hình THẬT gần nhất
         self.lock = threading.Lock()
         self.running = True
@@ -316,17 +325,21 @@ class CameraStream:
                 print(f"[CANH BAO] Loi Picamera2 {idx}: {e}")
                 self.cam = None
         else:
-            self.cam = cv2.VideoCapture(idx)
+            if str(idx).startswith("/dev/"):
+                # Đường dẫn thiết bị (/dev/v4l/by-path/...): mở bằng V4L2 để ép được MJPG
+                self.cam = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+            else:
+                self.cam = cv2.VideoCapture(idx)
             self.cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))   # YUYV ở độ phân giải cao rất chậm
             self.cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)                              # không giữ hàng đợi ảnh cũ
             self.cam.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
             self.cam.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
             if not self.cam.isOpened():
-                print(f"[CANH BAO] Khong mo duoc camera USB chi so {idx}")
+                print(f"[CANH BAO] Khong mo duoc camera USB {idx}")
                 self.cam = None
             else:
                 fcc = int(self.cam.get(cv2.CAP_PROP_FOURCC))
-                print(f"[CAMERA {idx}] thực tế: "
+                print(f"[CAMERA {self.name}] thực tế: "
                       f"{int(self.cam.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(self.cam.get(cv2.CAP_PROP_FRAME_HEIGHT))} "
                       f"@ {self.cam.get(cv2.CAP_PROP_FPS):.0f}fps, định dạng "
                       f"{''.join(chr((fcc >> (8 * i)) & 0xFF) for i in range(4))}")
@@ -337,7 +350,7 @@ class CameraStream:
         while self.running:
             if self.cam is None:
                 with self.lock:
-                    self.frame = make_placeholder(f"NO CAMERA ({self.idx})")
+                    self.frame = make_placeholder(f"NO CAMERA ({self.name})")
                 time.sleep(1.0)
                 continue
 

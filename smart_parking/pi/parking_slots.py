@@ -51,6 +51,24 @@ FREE_COLOR, BUSY_COLOR = (0, 200, 0), (0, 0, 255)
 
 
 # ---------- Nguồn ảnh ----------
+def is_camera(src):
+    """Camera thật: số (0, 4...) hoặc đường dẫn thiết bị /dev/... (/dev/video4, /dev/v4l/by-path/...)."""
+    return str(src).isdigit() or str(src).startswith("/dev/")
+
+
+def default_source():
+    """--source mặc định: CAMERA_TOP trong pi_config.py (camera từ trên xuống) nếu có và tồn tại trên máy này;
+    ngược lại (chạy trên laptop, chưa cắm camera...) dùng "0" như trước."""
+    try:
+        import pi_config
+        top = str(getattr(pi_config, "CAMERA_TOP", ""))
+    except ImportError:
+        return "0"
+    if top.isdigit() or (top and os.path.exists(top)):
+        return top
+    return "0"
+
+
 class Source:
     def __init__(self, src):
         self.static = None
@@ -60,8 +78,14 @@ class Source:
             if self.static is None:
                 raise SystemExit(f"Khong doc duoc anh: {src}")
         else:
-            self.cap = cv2.VideoCapture(int(src) if str(src).isdigit() else src)
-            if str(src).isdigit() or str(src).startswith("/dev/video"):
+            if str(src).isdigit():
+                self.cap = cv2.VideoCapture(int(src))
+            elif str(src).startswith("/dev/"):
+                # Đường dẫn thiết bị: mở bằng V4L2 (OpenCV tự chọn có thể dùng FFmpeg -> không ép được MJPG)
+                self.cap = cv2.VideoCapture(str(src), cv2.CAP_V4L2)
+            else:
+                self.cap = cv2.VideoCapture(src)
+            if is_camera(src):
                 # Camera USB: ép MJPG + bộ đệm 1 khung; mặc định YUYV không nén dễ bị thiếu băng thông USB
                 self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*CAM_FOURCC))
                 self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -801,7 +825,8 @@ def monitor(args):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["calibrate", "slots", "monitor"])
-    ap.add_argument("--source", default="0")
+    ap.add_argument("--source", default=default_source(),
+                    help="camera (so hoac /dev/...), video, URL, anh; mac dinh CAMERA_TOP trong pi_config.py")
     ap.add_argument("--board", default=None, help="kich thuoc nen RONGxCAO (cm), dung voi che do slots")
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--port", type=int, default=5001)
