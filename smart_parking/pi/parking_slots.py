@@ -32,6 +32,8 @@ CONFIRM = 6         # số khung liên tiếp để đổi trạng thái
 ALPHA = 0.02        # tốc độ cập nhật ảnh nền khi ô trống
 CALIB_FILE = "calib.json"
 REF_FILE = "reference.png"
+CAM_FOURCC = "MJPG"           # định dạng camera USB: MJPG (ảnh nén) đỡ tốn băng thông USB khi chạy 3 camera
+CAM_SIZE = (640, 480)         # độ phân giải xin camera (rộng, cao)
 
 SLOTS_FILE = "slots.json"
 if os.path.exists(SLOTS_FILE):                    # tọa độ ô do bạn chọn (web hoặc chế độ "slots")
@@ -59,6 +61,12 @@ class Source:
                 raise SystemExit(f"Khong doc duoc anh: {src}")
         else:
             self.cap = cv2.VideoCapture(int(src) if str(src).isdigit() else src)
+            if str(src).isdigit() or str(src).startswith("/dev/video"):
+                # Camera USB: ép MJPG + bộ đệm 1 khung; mặc định YUYV không nén dễ bị thiếu băng thông USB
+                self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*CAM_FOURCC))
+                self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_SIZE[0])
+                self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_SIZE[1])
             if not self.cap.isOpened():
                 raise SystemExit(f"Khong mo duoc camera/nguon: {src}")
 
