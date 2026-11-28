@@ -8,11 +8,16 @@ __pycache__/
 cho_trong/
 dataset/
 debug/
-videos/
-results/
 frames_test/
-plates_test/
-system_test/
+# Thu muc danh gia: bo qua noi dung nhung giu README.md (truth/ KHONG bi bo qua)
+/videos/*
+!/videos/README.md
+/results/*
+!/results/README.md
+/plates_test/*
+!/plates_test/README.md
+/system_test/*
+!/system_test/README.md
 
 # --- File nhay cam / sinh ra khi chay (bien so, gio vao ra, phi) ---
 .env
