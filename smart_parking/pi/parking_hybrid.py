@@ -27,6 +27,8 @@ YOLO_CONF = 0.85           # chỉ xác nhận là xe khi độ tin cậy >= 85%
 YOLO_IMGSZ = 416           # kích thước ảnh đưa vào YOLO
 COVER_T = 0.35             # tỉ lệ diện tích khung xe nằm trong ô
 IOU_T = 0.15               # IoU tối thiểu giữa khung xe và ô đỗ
+INIT_FRAMES = 3            # số khung đầu chạy YOLO để xác định trạng thái ban đầu (lấy đa số)
+# Các giá trị YOLO_CONF, YOLO_IMGSZ, COVER_T, IOU_T có thể đổi bằng tham số --conf, --imgsz, --cover, --iou
 
 PENDING_COLOR = (0, 200, 255)
 BOX_COLOR = (255, 128, 0)
@@ -49,9 +51,12 @@ def overlap(box, rect):
     return inter / (a_box + a_slot - inter + 1e-9), inter / a_box
 
 
-def detect_cars(model, top_bgr, keep=None):
-    """Chạy YOLO trên ảnh nhìn từ trên xuống, trả về [(x1, y1, x2, y2, conf, cls_name), ...]."""
-    res = model.predict(top_bgr, conf=YOLO_CONF, imgsz=YOLO_IMGSZ, verbose=False)[0]
+def detect_cars(model, top_bgr, keep=None, conf=None, imgsz=None):
+    """Chạy YOLO trên ảnh nhìn từ trên xuống, trả về [(x1, y1, x2, y2, conf, cls_name), ...].
+    conf / imgsz bỏ trống thì dùng YOLO_CONF / YOLO_IMGSZ."""
+    conf = YOLO_CONF if conf is None else conf
+    imgsz = YOLO_IMGSZ if imgsz is None else imgsz
+    res = model.predict(top_bgr, conf=conf, imgsz=imgsz, verbose=False)[0]
     boxes = []
     for b in res.boxes:
         cls_name = model.names[int(b.cls[0])]
@@ -62,8 +67,11 @@ def detect_cars(model, top_bgr, keep=None):
     return boxes
 
 
-def slots_from_boxes(boxes):
-    """Mỗi khung xe chỉ tính cho 1 ô (ô có độ phủ lớn nhất), phải đạt cả COVER_T và IOU_T."""
+def slots_from_boxes(boxes, cover_t=None, iou_t=None):
+    """Mỗi khung xe chỉ tính cho 1 ô (ô có độ phủ lớn nhất), phải đạt cả COVER_T và IOU_T.
+    cover_t / iou_t bỏ trống thì dùng COVER_T / IOU_T."""
+    cover_t = COVER_T if cover_t is None else cover_t
+    iou_t = IOU_T if iou_t is None else iou_t
     occ = {n: False for n in SLOTS}
     for b in boxes:
         best, best_cover, best_iou = None, 0.0, 0.0
@@ -71,14 +79,16 @@ def slots_from_boxes(boxes):
             iou, cover = overlap(b, slot_full(n))
             if cover > best_cover:
                 best, best_cover, best_iou = n, cover, iou
-        if best and best_cover >= COVER_T and best_iou >= IOU_T:
+        if best and best_cover >= cover_t and best_iou >= iou_t:
             occ[best] = True
     return occ
 
 
 # ---------- Bộ theo dõi kết hợp ----------
 class HybridMonitor:
-    def __init__(self, ref_bgr, detector=None, keep=None):
+    def __init__(self, ref_bgr, detector=None, keep=None, now=None):
+        """now: thời điểm (giây) dùng cho đánh giá bằng cách phát lại video; bỏ trống = đồng hồ thật."""
+        now = time.time() if now is None else now
         self.ref = to_gray(ref_bgr).astype(np.float32)
         self.det = detector
         self.keep = keep
@@ -89,17 +99,51 @@ class HybridMonitor:
         self.ver = {n: 0 for n in SLOTS}
         self.blocked = {n: 0.0 for n in SLOTS}
         self.audit_bad = {n: 0 for n in SLOTS}
-        self.last_yolo = 0.0
-        self.last_audit = time.time()
+        self.last_yolo = -1e9
+        self.last_audit = now
+        self.last_now = now
         self.boxes = []
         self.yolo_calls = 0
+        # Ô có xe ngay từ lúc chụp nền -> ảnh nền vùng ô đó đang chứa xe ("nền chưa sạch")
+        self.dirty = {n: False for n in SLOTS}
+        self.cur_gray = None
+        # Xác định trạng thái ban đầu bằng YOLO trong INIT_FRAMES khung đầu (chỉ khi có mô hình)
+        self.init_left = INIT_FRAMES if detector is not None else 0
+        self.init_votes = {n: 0 for n in SLOTS}
+        self.init_ratio = {n: 0.0 for n in SLOTS}
+
+    def _init_step(self, top, cur_gray, now):
+        """Một khung khởi tạo: chạy YOLO, cộng phiếu cho các ô có xe."""
+        self.last_yolo = now
+        occ = self._yolo_occupancy(top)
+        for n in SLOTS:
+            if occ[n]:
+                self.init_votes[n] += 1
+            r = diff_ratio(self.ref, cur_gray, slot_rect(n))
+            self.ratio[n] = r
+            self.init_ratio[n] = max(self.init_ratio[n], r)
+        self.init_left -= 1
+        if self.init_left > 0:
+            return
+        need = INIT_FRAMES // 2 + 1
+        for n in SLOTS:
+            self.state[n] = self.init_votes[n] >= need
+            # Có xe mà ảnh nền gần giống ảnh hiện tại -> nền đã chụp lúc xe đang đỗ
+            self.dirty[n] = self.state[n] and self.init_ratio[n] < OCC_ON
+        text = " ".join(f"{n}={'xe' if self.state[n] else 'trong'}" for n in SLOTS)
+        dirty = ", ".join(n for n in SLOTS if self.dirty[n]) or "khong"
+        print(f"[INIT] Trang thai ban dau: {text} | nen chua sach: {dirty}")
 
     def _roi_step(self, cur_gray, now):
         for n in SLOTS:
             r = diff_ratio(self.ref, cur_gray, slot_rect(n))
             self.ratio[n] = r
             want = self.state[n]
-            if not self.state[n] and r >= OCC_ON:
+            if self.dirty[n]:
+                # Nền vùng ô đang chứa xe: ảnh KHÁC nền nghĩa là xe đã rời đi
+                if self.state[n] and r >= OCC_ON:
+                    want = False
+            elif not self.state[n] and r >= OCC_ON:
                 want = True
             elif self.state[n] and r <= OCC_OFF:
                 want = False
@@ -125,10 +169,26 @@ class HybridMonitor:
         self.suspect[n] = None
         self.roi_count[n] = 0
         self.ver[n] = 0
+        if not value and self.dirty[n]:
+            # Xe đã rời ô có nền chưa sạch -> lấy ảnh hiện tại làm nền mới cho vùng ô
+            if self.cur_gray is not None:
+                x1, y1, x2, y2 = slot_rect(n)
+                self.ref[y1:y2, x1:x2] = self.cur_gray[y1:y2, x1:x2].astype(np.float32)
+            self.dirty[n] = False
+            print(f"[INIT] O {n}: xe da roi, cap nhat lai anh nen vung o")
 
-    def update(self, top):
-        now = time.time()
-        self._roi_step(to_gray(top), now)
+    def update(self, top, now=None):
+        """now: thời điểm (giây) khi phát lại video để đánh giá; bỏ trống = đồng hồ thật."""
+        now = time.time() if now is None else now
+        self.last_now = now
+        cur_gray = to_gray(top)
+        self.cur_gray = cur_gray
+        if self.init_left > 0:
+            self._init_step(top, cur_gray, now)
+            if self.init_left > 0:
+                return self.snapshot()
+            self.last_audit = now
+        self._roi_step(cur_gray, now)
 
         pending = [n for n in SLOTS if self.suspect[n] is not None]
         audit_due = AUDIT_EVERY > 0 and self.det is not None and now - self.last_audit >= AUDIT_EVERY
@@ -173,7 +233,9 @@ class HybridMonitor:
             "free": sum(1 for n in SLOTS if not self.state[n]),
             "total": len(SLOTS),
             "yolo_calls": self.yolo_calls,
-            "ts": time.time(),
+            "ts": self.last_now,
+            "initializing": self.init_left > 0,
+            "cfg": {"imgsz": YOLO_IMGSZ, "conf": YOLO_CONF, "cover": COVER_T, "iou": IOU_T},
         }
 
 
@@ -208,6 +270,7 @@ def monitor(args):
     ref = cv2.imread(REF_FILE)
 
     keep = set(x.strip() for x in args.keep.split(",") if x.strip()) if args.keep else None
+    print(f"[CFG] imgsz={YOLO_IMGSZ} conf={YOLO_CONF} cover={COVER_T} iou={IOU_T} init_frames={INIT_FRAMES}")
     det = load_detector(args.model)
     mon = HybridMonitor(ref, det, keep)
 
@@ -326,5 +389,10 @@ if __name__ == "__main__":
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--port", type=int, default=5001)
     ap.add_argument("--no-gui", action="store_true")
+    ap.add_argument("--imgsz", type=int, default=YOLO_IMGSZ, help="kich thuoc anh dua vao YOLO")
+    ap.add_argument("--conf", type=float, default=YOLO_CONF, help="nguong tin cay xac nhan xe")
+    ap.add_argument("--cover", type=float, default=COVER_T, help="ti le dien tich khung xe nam trong o")
+    ap.add_argument("--iou", type=float, default=IOU_T, help="IoU toi thieu giua khung xe va o")
     a = ap.parse_args()
+    YOLO_IMGSZ, YOLO_CONF, COVER_T, IOU_T = a.imgsz, a.conf, a.cover, a.iou
     {"calibrate": ps.calibrate, "slots": ps.pick_slots, "monitor": monitor}[a.mode](a)
