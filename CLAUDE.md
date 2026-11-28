@@ -44,10 +44,18 @@ Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-9
   `server` = POST ảnh (JPEG q92, thu nhỏ theo `SEND_MAX_WIDTH`) tới `SERVER_URL`, lỗi kết nối -> từ chối;
   `local` = `LocalALPR` trên Pi; `auto` = server, lỗi kết nối -> LocalALPR trong `ALPR_RETRY_SERVER` s
   (laptop có lại /health thì quay về server ngay). `ALPR_PRELOAD` quyết định lúc nạp nền LocalALPR ở chế độ auto.
-  Luồng nền: `GET SLOTS_URL` (http://127.0.0.1:5001/slots) mỗi 1 s; `GET <SERVER_URL host>/health` mỗi `SERVER_HEALTH_EVERY` s.
+  Luồng nền: `GET SLOTS_URL` (http://127.0.0.1:5001/slots) mỗi `SLOTS_POLL` s, timeout `SLOTS_TIMEOUT`; log chỉ khi đổi
+  trạng thái (`[SLOTS] Mat ket noi` / `[SLOTS] Da ket noi lai`). `free_slots()` chỉ tin /slots khi lần hỏi gần nhất thành công,
+  chưa quá `SLOTS_STALE` s và không có `"initializing": true`; ngược lại dùng `TOTAL_SLOTS - số xe trong bãi`.
+  Bản "initializing" cũng không dùng để gán biển cho ô. `GET <SERVER_URL host>/health` mỗi `SERVER_HEALTH_EVERY` s.
   - `GET /` dashboard; `GET /api/state` → `{mode, count_inside, total, free, snap_in_v, snap_out_v,
     plate_in, plate_out, info:{time_in, time_out, duration, fee, status_msg, status_ok}, gate:{in,out}, slots:{A1:{occupied, plate}},
-    alpr_mode, alpr_source, server_online, alpr_loading, plate_in_source, plate_out_source}`
+    alpr_mode, alpr_source, server_online, alpr_loading, plate_in_source, plate_out_source,
+    slots_online, slots_age, slots_updated}`
+    (alpr_mode: server|local|auto; alpr_source: nguồn lần đọc gần nhất server|local; server_online: laptop trả lời /health;
+    alpr_loading: đang nạp LocalALPR; slots_online: /slots còn dùng được; slots_age: giây từ lần nhận /slots thành công;
+    slots_updated: "HH:MM:SS" lần nhận đó). Dashboard: nhãn LAPTOP/PI cạnh biển, "ALPR: … | Laptop: ●",
+    dòng đỏ "Mất kết nối dịch vụ ô đỗ - trạng thái lúc HH:MM:SS" + làm mờ 6 ô khi slots_online = false.
   - `GET /snap/<in|out>` (JPEG), `GET /video_feed/<in|out>` (MJPEG)
   - `POST /api/mode/<auto|manual>`, `POST /api/trigger/<in|out>`
   - SQLite `parking.db`, bảng `sessions(id, plate, t_in, t_out, fee)`; ảnh vừa gửi server: `<tmp>/last_sent_<cổng>.jpg`.
@@ -83,6 +91,7 @@ python pi_client_test.py anh.jpg
 ## Tham số / ngưỡng quan trọng
 - `pi/pi_config.py` (ALPR): `SERVER_URL`=http://192.168.137.1:5000/recognize, `ALPR_MODE`="server", `SERVER_TIMEOUT`=3,
   `SEND_MAX_WIDTH`=1280, `ALPR_RETRY_SERVER`=30, `ALPR_PRELOAD`="on_offline" (|"startup"|"lazy"), `SERVER_HEALTH_EVERY`=5.
+- `pi/pi_config.py` (ô đỗ): `SLOTS_URL`=http://127.0.0.1:5001/slots, `SLOTS_TIMEOUT`=1.0, `SLOTS_POLL`=1.0, `SLOTS_STALE`=10.0.
 - `pi/pi_config.py`: `PIN_IR_IN`=22, `PIN_IR_OUT`=23, `PIN_SERVO_IN`=12, `PIN_SERVO_OUT`=13, `IR_ACTIVE_LOW`,
   `SERVO_CLOSED_ANGLE`=0, `SERVO_OPEN_ANGLE`=90, `CAMERA_BACKEND`, `CAMERA_INDEX`={in:0,out:2}, `CAMERA_SIZE`=1280x720,
   `PLATE_ROI`, `REGISTERED`=[], `TOTAL_SLOTS`=6, `FEE_PER_MINUTE`=500, `FREE_MINUTES`=0, `DB_FILE`,
