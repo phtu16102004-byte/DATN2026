@@ -13,7 +13,7 @@ ALPR_MODE = "server"        # "server" (laptop), "local" (LocalALPR trên Pi), "
 SERVER_TIMEOUT = 3          # giây, chờ server_alpr.py trả lời tối đa
 SEND_MAX_WIDTH = 1280       # ảnh rộng hơn mức này thì thu nhỏ trước khi gửi lên server
 ALPR_RETRY_SERVER = 30      # giây, chế độ auto: laptop lỗi thì dùng LocalALPR chừng này rồi mới thử lại server
-ALPR_PRELOAD = "on_offline" # chế độ auto - lúc nạp LocalALPR dự phòng (nạp nền, nạp xong thì giữ lại):
+ALPR_PRELOAD = "startup"    # chế độ auto - lúc nạp LocalALPR dự phòng (nạp nền, nạp xong thì giữ lại):
                             #   "on_offline" = ngay khi kiểm tra thấy laptop mất kết nối | "startup" = khi khởi động
                             #   "lazy" = chỉ nạp khi có xe mà laptop không trả lời (xe phải chờ nạp)
 SERVER_HEALTH_EVERY = 5     # giây, chu kỳ kiểm tra laptop (/health) cho đèn trạng thái trên dashboard
@@ -60,4 +60,5 @@ BARRIER_OPEN_SECONDS = 6.0  # chờ xe đi qua tối đa chừng này
 CLOSE_DELAY = 1.0           # xe qua rồi, chờ thêm chừng này mới đóng barrier
 CLEAR_STABLE = 0.5          # cảm biến phải trống liên tục chừng này mới tính là xe đã rời
 DENY_CLEAR_TIMEOUT = 15.0   # bị từ chối: chờ xe lùi ra khỏi cảm biến
+REPEAT_IGNORE_SECONDS = 20  # cảm biến kích hoạt lại bởi chính xe vừa qua cổng đó trong chừng này giây -> bỏ qua
 COOLDOWN = 2.0

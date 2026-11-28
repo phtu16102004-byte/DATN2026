@@ -714,6 +714,7 @@ class PlateReader:
         self.last_source = ""            # nguồn của lần đọc gần nhất: "server" / "local"
         self.server_online = None        # laptop có trả lời không (cập nhật mỗi lần gửi + luồng kiểm tra); None = chưa kiểm tra
         self.local_until = 0.0           # auto: dùng LocalALPR tới thời điểm này rồi mới thử lại server
+        self.health_ts = 0.0             # lần luồng /health kiểm tra gần nhất (chỉ luồng /health cập nhật)
         if mode == "local":
             self._load_local()
         elif mode == "auto" and preload == "startup":
@@ -767,11 +768,24 @@ class PlateReader:
         if not online and self.mode == "auto" and self.preload == "on_offline":
             self._start_preload("laptop mat ket noi")
 
+    def health_running(self):
+        """Luồng /health còn chạy: lần kiểm tra gần nhất cách đây chưa quá 3 chu kỳ."""
+        return self.health_ts > 0 and time.time() - self.health_ts < 3 * cfg.SERVER_HEALTH_EVERY
+
     def recognize(self, frame, gate):
         t0 = time.time()
         frame = crop_roi(frame, gate)
         notes = []                       # ghi chú cho cột "Ghi chú" của eval_alpr_log.csv
-        use_local = self.mode == "local" or (self.mode == "auto" and time.time() < self.local_until)
+        use_local = self.mode == "local"
+        if self.mode == "auto":
+            if self.health_running() and self.server_online is False:
+                # /health đang báo laptop offline -> đi thẳng LocalALPR, không mất SERVER_TIMEOUT
+                use_local = True
+                notes.append("Laptop offline (/health) -> LocalALPR")
+            elif time.time() < self.local_until:
+                # Quy tắc cũ ALPR_RETRY_SERVER: luồng /health không chạy được, hoặc /health online
+                # (khi online, local_until được xóa ngay ở set_server_online -> hành vi không đổi)
+                use_local = True
         if use_local:
             res, rec_ms = self._local(frame, gate, notes)
             source = "local"
@@ -801,6 +815,7 @@ def server_health(reader, stop):
             ok = requests.get(health_url(cfg.SERVER_URL), timeout=cfg.SERVER_TIMEOUT).ok
         except requests.RequestException:
             ok = False
+        reader.health_ts = time.time()
         reader.set_server_online(ok)
         stop.wait(cfg.SERVER_HEALTH_EVERY)
 
@@ -808,6 +823,28 @@ def server_health(reader, stop):
 class GateController:
     def __init__(self, hw, state, db, reader):
         self.hw, self.state, self.db, self.reader = hw, state, db, reader
+        self.last_pass = {"in": ("", 0.0), "out": ("", 0.0)}   # (biển, lúc barrier đóng xong) của xe vừa qua mỗi cổng
+        self.prev_status = None                                  # dòng trạng thái trước lần nhận diện đang xử lý
+
+    def is_repeat(self, gate, plate, res):
+        """Cảm biến kích hoạt lại bởi chính xe vừa qua cổng này trong REPEAT_IGNORE_SECONDS -> bỏ qua.
+        Trả về biển dùng để so (hoặc None nếu không phải lặp lại)."""
+        last, t = self.last_pass[gate]
+        if not last or time.time() - t > cfg.REPEAT_IGNORE_SECONDS:
+            return None
+        cand = plate or (res.get("plate") if res.get("success") else None)
+        if cand and resolve(cand, [last]):
+            return cand
+        return None
+
+    def ignore_repeat(self, gate, cand):
+        """Không từ chối, không đổi dashboard; chỉ ghi log rồi chờ xe rời cảm biến."""
+        print(f"[GATE] Bo qua kich hoat lap lai {cand} ({'vao' if gate == 'in' else 'ra'})")
+        prev = self.prev_status
+        if prev:
+            with self.state.lock:
+                self.state.info["status_msg"], self.state.info["status_ok"] = prev
+        self.hw.wait_clear(gate, cfg.DENY_CLEAR_TIMEOUT)
 
     @staticmethod
     def is_reliable(res):
@@ -881,6 +918,9 @@ class GateController:
 
     def handle_entry(self):
         plate, status, res, frame = self.read_plate("in", self.match_entry)
+        cand = self.is_repeat("in", plate, res)
+        if cand:
+            return self.ignore_repeat("in", cand)
         shown = plate or res.get("plate") or "---"
         self.state.set_snap("in", frame, shown, res.get("source", ""))
 
@@ -907,6 +947,7 @@ class GateController:
             self.state.info["status_ok"] = True
         print(f"[XE VAO] {final_plate} lúc {fmt_time(now)}")
         self.pass_barrier("in")
+        self.last_pass["in"] = (final_plate, time.time())
 
     def checkout(self, plate, now):
         t_in = self.state.inside[plate]
@@ -927,6 +968,9 @@ class GateController:
 
     def handle_exit(self):
         plate, status, res, frame = self.read_plate("out", self.match_exit)
+        cand = self.is_repeat("out", plate, res)
+        if cand:
+            return self.ignore_repeat("out", cand)
         shown = plate or res.get("plate") or "---"
         self.state.set_snap("out", frame, shown, res.get("source", ""))
 
@@ -936,6 +980,7 @@ class GateController:
         now = time.time()
         self.checkout(plate, now)
         self.pass_barrier("out")
+        self.last_pass["out"] = (plate, time.time())
 
     def toggle_gate(self, gate):
         """THỦ CÔNG: chỉ điều khiển servo (bấm 1 lần mở, bấm lần nữa đóng).
@@ -980,6 +1025,8 @@ class GateController:
         for gate, fn in (("out", self.handle_exit), ("in", self.handle_entry)):
             if self.hw.ir(gate) and self.stable(gate):
                 with self.state.lock:
+                    # giữ dòng trạng thái cũ để khôi phục nếu đây là kích hoạt lặp lại (ignore_repeat)
+                    self.prev_status = (self.state.info["status_msg"], self.state.info["status_ok"])
                     self.state.info["status_msg"] = f"Cổng {'VÀO' if gate == 'in' else 'RA'}: Đang nhận diện biển số..."
                     self.state.info["status_ok"] = True
                 fn()

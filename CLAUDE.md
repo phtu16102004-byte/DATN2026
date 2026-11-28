@@ -42,8 +42,11 @@ Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-9
 ## Kết nối giữa các khối
 - **pi_gate.py** (Pi, cổng `DASHBOARD_PORT`=8000). Nhận diện biển số qua `PlateReader` theo `--alpr` (mặc định `ALPR_MODE`):
   `server` = POST ảnh (JPEG q92, thu nhỏ theo `SEND_MAX_WIDTH`) tới `SERVER_URL`, lỗi kết nối -> từ chối;
-  `local` = `LocalALPR` trên Pi; `auto` = server, lỗi kết nối -> LocalALPR trong `ALPR_RETRY_SERVER` s
-  (laptop có lại /health thì quay về server ngay). `ALPR_PRELOAD` quyết định lúc nạp nền LocalALPR ở chế độ auto.
+  `local` = `LocalALPR` trên Pi; `auto` = /health đang báo offline -> đi thẳng LocalALPR (không thử server);
+  /health online -> server, lỗi kết nối -> LocalALPR; luồng /health không chạy -> LocalALPR trong `ALPR_RETRY_SERVER` s
+  rồi thử lại server. `ALPR_PRELOAD` quyết định lúc nạp nền LocalALPR ở chế độ auto.
+  Kích hoạt lặp lại: cùng biển (sai ≤ 1 ký tự) với xe vừa qua cổng đó trong `REPEAT_IGNORE_SECONDS` -> bỏ qua,
+  không từ chối, không đổi dashboard, log `[GATE] Bo qua kich hoat lap lai <biển> (vao|ra)`.
   Luồng nền: `GET SLOTS_URL` (http://127.0.0.1:5001/slots) mỗi `SLOTS_POLL` s, timeout `SLOTS_TIMEOUT`; log chỉ khi đổi
   trạng thái (`[SLOTS] Mat ket noi` / `[SLOTS] Da ket noi lai`). `free_slots()` chỉ tin /slots khi lần hỏi gần nhất thành công,
   chưa quá `SLOTS_STALE` s và không có `"initializing": true`; ngược lại dùng `TOTAL_SLOTS - số xe trong bãi`.
@@ -91,20 +94,20 @@ Camera theo CỔNG USB cố định (số /dev/videoN đổi sau khi khởi đ�
 
 ## Tham số / ngưỡng quan trọng
 - `pi/pi_config.py` (ALPR): `SERVER_URL`=http://192.168.137.1:5000/recognize, `ALPR_MODE`="server", `SERVER_TIMEOUT`=3,
-  `SEND_MAX_WIDTH`=1280, `ALPR_RETRY_SERVER`=30, `ALPR_PRELOAD`="on_offline" (|"startup"|"lazy"), `SERVER_HEALTH_EVERY`=5.
+  `SEND_MAX_WIDTH`=1280, `ALPR_RETRY_SERVER`=30, `ALPR_PRELOAD`="startup" (|"on_offline"|"lazy"), `SERVER_HEALTH_EVERY`=5.
 - `pi/pi_config.py` (ô đỗ): `SLOTS_URL`=http://127.0.0.1:5001/slots, `SLOTS_TIMEOUT`=1.0, `SLOTS_POLL`=1.0, `SLOTS_STALE`=10.0.
 - `pi/pi_config.py`: `PIN_IR_IN`=22, `PIN_IR_OUT`=23, `PIN_SERVO_IN`=12, `PIN_SERVO_OUT`=13, `IR_ACTIVE_LOW`,
   `SERVO_CLOSED_ANGLE`=0, `SERVO_OPEN_ANGLE`=90, `CAMERA_BACKEND`, `CAM_BY_PATH` (mẫu /dev/v4l/by-path/...usb-0:{port}:1.0-video-index0),
   `CAMERA_INDEX`={in: USB 1.1, out: USB 1.4} (nhận cả số), `CAMERA_TOP`=USB 1.2, `CAMERA_SIZE`=1280x720,
   `PLATE_ROI`, `REGISTERED`=[], `TOTAL_SLOTS`=6, `FEE_PER_MINUTE`=500, `FREE_MINUTES`=0, `DB_FILE`,
   `DEBOUNCE_SECONDS`=0.4, `MAX_ATTEMPTS`=3, `RETRY_DELAY`=0.5, `BARRIER_OPEN_SECONDS`=6, `CLOSE_DELAY`=1,
-  `CLEAR_STABLE`=0.5, `DENY_CLEAR_TIMEOUT`=15, `COOLDOWN`=2.
+  `CLEAR_STABLE`=0.5, `DENY_CLEAR_TIMEOUT`=15, `COOLDOWN`=2, `REPEAT_IGNORE_SECONDS`=20.
 - `pi/pi_gate.py` LocalALPR: `det_conf`=0.4 (`cfg.ALPR_DET_CONF` nếu có), padding 0.12, crop phóng tới cao 140 px,
   2 phiên bản ảnh (clahe, sharp), thoát sớm khi hợp lệ và conf ≥ 0.80, `reliable` = hợp lệ và (agree ≥ 2 hoặc conf ≥ 0.70),
   `resolve(max_dist=1)`, regex `VN_PLATE`.
 - `pi/parking_slots.py`: `CAM_FOURCC`="MJPG", `CAM_SIZE`=640x480, `SCALE`=10 px/cm, `BOARD_W, BOARD_H`=50x46 cm, `SLOTS` (cm), `MARGIN`=0.8, `DIFF_T`=35,
   `OCC_ON`=0.25, `OCC_OFF`=0.10, `CONFIRM`=6, `ALPHA`=0.02.
-- `pi/parking_hybrid.py`: `ROI_CONFIRM`=3, `YOLO_CONFIRM`=2, `YOLO_INTERVAL`=0.6, `BLOCK_SECONDS`=2.5,
+- `pi/parking_hybrid.py` (log `[SLOT] HH:MM:SS A1: trong -> xe (roi+yolo|roi|audit)` khi ô đổi trạng thái): `ROI_CONFIRM`=3, `YOLO_CONFIRM`=2, `YOLO_INTERVAL`=0.6, `BLOCK_SECONDS`=2.5,
   `AUDIT_EVERY`=30, `YOLO_CONF`=0.85, `YOLO_IMGSZ`=416, `COVER_T`=0.35, `IOU_T`=0.15.
 - `server_alpr.py`: `DET_CONF`=0.4, `PAD_RATIO`=0.12, crop cao 160 px, 4 phiên bản ảnh, `EXTRA_PASSES`,
   `reliable` = hợp lệ và agree ≥ 2.

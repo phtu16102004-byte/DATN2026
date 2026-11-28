@@ -164,7 +164,12 @@ class HybridMonitor:
         self.boxes = detect_cars(self.det, top, self.keep)
         return slots_from_boxes(self.boxes)
 
-    def _commit(self, n, value):
+    def _commit(self, n, value, reason=""):
+        old = self.state[n]
+        if old != value:
+            # Ghi log mỗi khi ô đổi trạng thái; giờ theo last_now (giờ thật, hoặc giờ của video khi phát lại)
+            t = time.strftime("%H:%M:%S", time.localtime(self.last_now))
+            print(f"[SLOT] {t} {n}: {'xe' if old else 'trong'} -> {'xe' if value else 'trong'} ({reason})")
         self.state[n] = value
         self.suspect[n] = None
         self.roi_count[n] = 0
@@ -204,7 +209,7 @@ class HybridMonitor:
                 if occ[n] == self.suspect[n]:
                     self.ver[n] += 1
                     if self.ver[n] >= YOLO_CONFIRM:
-                        self._commit(n, self.suspect[n])
+                        self._commit(n, self.suspect[n], "roi+yolo" if self.det is not None else "roi")
                 else:
                     self.ver[n] = 0
                     self.roi_count[n] = 0
@@ -218,7 +223,7 @@ class HybridMonitor:
                     if occ[n] != self.state[n]:
                         self.audit_bad[n] += 1
                         if self.audit_bad[n] >= 2:
-                            self._commit(n, occ[n])
+                            self._commit(n, occ[n], "audit")
                             self.audit_bad[n] = 0
                     else:
                         self.audit_bad[n] = 0
