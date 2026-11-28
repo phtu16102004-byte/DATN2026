@@ -3,6 +3,9 @@
 # --- Mạng ---
 SERVER_URL = "http://192.168.137.1:5000/recognize"  # laptop chạy server_alpr.py (địa chỉ laptop khi phát Mobile Hotspot)
 SLOTS_URL = "http://127.0.0.1:5001/slots"            # parking_hybrid.py monitor --serve (chạy trên Pi)
+SLOTS_TIMEOUT = 1.0         # giây, chờ /slots tối đa
+SLOTS_POLL = 1.0            # giây, chu kỳ hỏi /slots
+SLOTS_STALE = 10.0          # giây, quá hạn từ lần nhận /slots thành công gần nhất thì coi dữ liệu ô đỗ là cũ
 DASHBOARD_PORT = 8000                                # trang giám sát cho màn hình HDMI
 
 # --- Nhận diện biển số ---

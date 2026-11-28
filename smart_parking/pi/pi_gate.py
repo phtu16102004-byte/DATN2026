@@ -522,6 +522,11 @@ class State:
         self.slot_plate = {}
         self.slots = None
         self.prev_occ = None
+        # Kết nối tới dịch vụ ô đỗ (/slots của parking_hybrid.py)
+        self.slots_ok_ts = 0.0       # thời điểm (đồng hồ của pi_gate) nhận /slots thành công gần nhất
+        self.slots_err = ""          # lỗi gần nhất khi hỏi /slots
+        self.slots_conn = None       # kết quả lần hỏi gần nhất: True / False; None = chưa hỏi lần nào
+        self.slots_init = False      # bản /slots gần nhất có "initializing": true (dữ liệu chưa tin được)
 
         # Thông tin hiển thị trên giao diện
         self.snap_jpg = {"in": None, "out": None}      # ảnh chụp mới nhất (JPEG)
@@ -562,11 +567,26 @@ class State:
             self.prev_occ = occ
             self.slots = snap
 
+    def slots_received(self, snap):
+        """Nhận /slots thành công. Bản "initializing": true chỉ ghi nhận kết nối, KHÔNG dùng để gán biển cho ô
+        (lúc khởi tạo parking_hybrid báo cả 6 ô trống -> sẽ xóa nhầm biển số đã gán)."""
+        with self.lock:
+            self.slots_ok_ts = time.time()
+            self.slots_init = bool(snap.get("initializing"))
+            if not self.slots_init:
+                self.update_slots(snap)
+
+    def slots_fresh(self):
+        """Dữ liệu ô đỗ còn dùng được: lần hỏi gần nhất thành công và chưa quá SLOTS_STALE giây."""
+        with self.lock:
+            return (self.slots_conn is True and self.slots_ok_ts > 0
+                    and time.time() - self.slots_ok_ts < cfg.SLOTS_STALE)
+
     def free_slots(self):
         with self.lock:
-            if self.slots is not None and time.time() - self.slots.get("ts", 0) < 10:
+            if self.slots is not None and self.slots_fresh() and not self.slots_init:
                 return self.slots["free"] - len(self.pending)
-            return cfg.TOTAL_SLOTS - len(self.inside)
+            return cfg.TOTAL_SLOTS - len(self.inside)    # dự phòng: mất kết nối, dữ liệu cũ hoặc đang khởi tạo
 
     def release(self, plate):
         with self.lock:
@@ -602,6 +622,10 @@ class State:
                 "alpr_loading": self.reader.loading if self.reader else False,
                 "plate_in_source": self.plate_src["in"],
                 "plate_out_source": self.plate_src["out"],
+                # Trường mới (kết nối dịch vụ ô đỗ)
+                "slots_online": self.slots_fresh(),
+                "slots_age": round(time.time() - self.slots_ok_ts, 1) if self.slots_ok_ts else None,
+                "slots_updated": time.strftime("%H:%M:%S", time.localtime(self.slots_ok_ts)) if self.slots_ok_ts else "",
             }
 
 
@@ -1078,6 +1102,12 @@ INDEX_HTML = """<!doctype html>
     background: #2b8a3e; color: #fff; font-size: 14px;
   }
   .slot-item.busy { background: #c92a2a; }
+  /* Mất kết nối dịch vụ ô đỗ: dòng cảnh báo đỏ + làm mờ 6 ô */
+  .slots-warn {
+    margin: 0 10px 6px; padding: 6px 12px; background: #fff5f5; border: 2px solid #c92a2a;
+    color: #c92a2a; font-weight: 700; font-size: 14px; display: none;
+  }
+  .slots-grid.stale { opacity: 0.4; }
 </style>
 </head>
 <body>
@@ -1152,6 +1182,7 @@ INDEX_HTML = """<!doctype html>
   </div>
 
   <!-- Sơ đồ 6 vị trí đỗ -->
+  <div class="slots-warn" id="slots_warn"></div>
   <div class="slots-bar">
     <b>Vị trí đỗ (<span id="free_slots">6/6</span> trống):</b>
     <div class="slots-grid" id="slots_grid"></div>
@@ -1240,7 +1271,17 @@ async function tick() {
     }
 
     document.getElementById('free_slots').textContent = d.free + '/' + d.total;
+    // Cảnh báo mất kết nối dịch vụ ô đỗ (parking_hybrid.py /slots)
+    const warn = document.getElementById('slots_warn');
+    if (d.slots_online === false) {
+      warn.textContent = 'Mất kết nối dịch vụ ô đỗ - ' +
+        (d.slots_updated ? 'trạng thái lúc ' + d.slots_updated : 'chưa nhận được dữ liệu');
+      warn.style.display = 'block';
+    } else {
+      warn.style.display = 'none';
+    }
     const sg = document.getElementById('slots_grid');
+    sg.className = 'slots-grid' + (d.slots_online === false ? ' stale' : '');
     sg.innerHTML = '';
     for (const k of Object.keys(d.slots)) {
       const s = d.slots[k];
@@ -1317,12 +1358,28 @@ def make_app(state, hw):
 
 
 def poll_slots(state, stop):
+    """Hỏi /slots định kỳ; tự kết nối lại; chỉ in log khi trạng thái kết nối ĐỔI."""
     while not stop.is_set():
         try:
-            state.update_slots(requests.get(cfg.SLOTS_URL, timeout=2).json())
-        except Exception:
-            pass
-        stop.wait(1.0)
+            r = requests.get(cfg.SLOTS_URL, timeout=cfg.SLOTS_TIMEOUT)
+            r.raise_for_status()
+            snap = r.json()
+            if not isinstance(snap, dict) or "slots" not in snap:
+                raise ValueError("JSON khong co truong slots")
+            state.slots_received(snap)
+            ok, err = True, ""
+        except Exception as e:
+            ok, err = False, f"{type(e).__name__}: {e}"
+        with state.lock:
+            was = state.slots_conn
+            state.slots_conn = ok
+            if not ok:
+                state.slots_err = err
+        if not ok and was is not False:
+            print(f"[SLOTS] Mat ket noi {cfg.SLOTS_URL}: {err[:120]}")
+        elif ok and was is False:
+            print("[SLOTS] Da ket noi lai")
+        stop.wait(cfg.SLOTS_POLL)
 
 
 def sim_console(hw):
