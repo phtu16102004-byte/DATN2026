@@ -1,9 +1,13 @@
 """
-pi_gate.py - Chương trình điều khiển bãi đỗ xe thông minh chạy ĐỘC LẬP 100% trên Raspberry Pi 4
-  - Tích hợp sẵn nhận diện biển số cục bộ (YOLOv8 best.pt + EasyOCR tối ưu cho CPU Pi 4)
-  - Tự động lưu ảnh bằng chứng (debug/) và ghi log đánh giá (eval_alpr_log.csv)
-  - Giao diện Web cổng 8000: Live stream Camera Vào/Ra, ảnh chụp, tính tiền, sơ đồ 6 ô đỗ
-  - Chạy trên Pi: GPIOZERO_PIN_FACTORY=lgpio python pi_gate.py
+pi_gate.py - Chương trình điều khiển bãi đỗ xe thông minh trên Raspberry Pi 4
+  - Giao diện trực quan: Live stream Camera Vào / Ra, ảnh chụp biển số, bảng tính tiền,
+    chế độ Tự động / Thủ công và sơ đồ 6 ô đỗ.
+  - Nhận diện biển số (--alpr):
+      server : gửi ảnh lên server_alpr.py trên laptop (phương án chính, không cần torch/easyocr trên Pi)
+      local  : YOLOv8 best.pt + EasyOCR chạy ngay trên Pi (LocalALPR, dùng để so sánh)
+      auto   : dùng server; laptop không trả lời thì chuyển sang LocalALPR trong ALPR_RETRY_SERVER giây
+  - Ghi log đánh giá eval_alpr_log.csv (có cột Nguồn) + ảnh debug/ cho cả hai nguồn
+  - Chạy trên Pi: GPIOZERO_PIN_FACTORY=lgpio python pi_gate.py [--alpr server|local|auto] [--server URL] [--model best.pt]
 """
 import argparse
 import csv
@@ -14,14 +18,15 @@ import re
 import sqlite3
 from statistics import median
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
+from urllib.parse import urlsplit, urlunsplit
 
 import cv2
 import numpy as np
 import requests
-import torch
 from flask import Flask, Response, jsonify
 
 import pi_config as cfg
@@ -36,6 +41,8 @@ MESSAGES = {
     "notinside": "Xe không có trong bãi",
 }
 
+ALPR_MODES = ("server", "local", "auto")
+
 
 # ---------- Bộ nhận diện biển số cục bộ (Tối ưu cho CPU Raspberry Pi 4) ----------
 VN_PLATE = re.compile(r"^\d{2}[A-Z][A-Z0-9]?\d{4,5}$")
@@ -47,40 +54,23 @@ SHARPEN_KERNEL = np.array([[0, -1, 0], [-1, 5, -1], [0, -1, 0]], dtype=np.float3
 
 
 class LocalALPR:
-    def __init__(self, model_path="best.pt", det_conf=0.4, debug_dir="debug", csv_file="eval_alpr_log.csv"):
-        torch.set_num_threads(2)  # Giữ 2 nhân CPU cho luồng camera & parking_hybrid.py không bị giật
-        self.det_conf = det_conf
-        self.debug_dir = debug_dir
-        self.csv_file = csv_file
-        os.makedirs(self.debug_dir, exist_ok=True)
-        self.lock = threading.Lock()
-
+    def __init__(self, model_path="best.pt", det_conf=0.4):
+        # torch / ultralytics / easyocr chỉ import ở đây: chế độ server không cần các thư viện nặng này
+        import torch
         from ultralytics import YOLO
         import easyocr
 
+        torch.set_num_threads(2)  # Giữ 2 nhân CPU cho luồng camera & parking_hybrid.py không bị giật
+        self.det_conf = det_conf
+        self.lock = threading.Lock()
         print(f"[ALPR LOCAL] Đang nạp YOLO: {model_path} ...")
         self.detector = YOLO(model_path)
         print("[ALPR LOCAL] Đang nạp EasyOCR (CPU)...")
         self.reader = easyocr.Reader(["en"], gpu=False)
+        # Chạy thử 1 lần trên ảnh rỗng: lần suy luận đầu rất chậm, làm sẵn để xe đầu tiên không phải chờ
+        self.detector(np.zeros((320, 320, 3), np.uint8), conf=self.det_conf, verbose=False)
+        self.reader.readtext(np.full((48, 160), 255, np.uint8), allowlist=ALLOWLIST)
         print("[ALPR LOCAL] Sẵn sàng nhận diện trực tiếp trên Raspberry Pi 4.")
-
-    def _log_csv(self, full_rel, crop_rel, pred_plate, ocr_conf, yolo_conf, reliable, time_ms):
-        is_new = not os.path.exists(self.csv_file)
-        full_link = f'=HYPERLINK("{full_rel}", "{os.path.basename(full_rel)}")' if full_rel else ""
-        crop_link = f'=HYPERLINK("{crop_rel}", "{os.path.basename(crop_rel)}")' if crop_rel else ""
-        with open(self.csv_file, "a", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f)
-            if is_new:
-                w.writerow([
-                    "Thời gian", "Ảnh toàn cảnh", "Ảnh cắt biển",
-                    "Biển dự đoán (Pred)", "Biển thực tế (True)",
-                    "OCR_Conf", "YOLO_Conf", "Đáng tin", "Thời gian (ms)"
-                ])
-            w.writerow([
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                full_link, crop_link, pred_plate, "",
-                ocr_conf, yolo_conf, reliable, time_ms
-            ])
 
     def _detect_plate(self, img):
         res = self.detector(img, conf=self.det_conf, verbose=False)[0]
@@ -155,33 +145,13 @@ class LocalALPR:
     def _is_valid(p):
         return len(p) >= 7 and bool(VN_PLATE.match(p)) and p[2] in VN_LETTERS
 
-    def recognize(self, frame, gate):
+    def recognize(self, frame):
+        """Nhận diện trên ảnh đã cắt ROI. Trả về dict cùng dạng với server_alpr.py (kèm bbox)."""
         with self.lock:
-            t0 = time.time()
-            h0, w0 = frame.shape[:2]
-            roi = cfg.PLATE_ROI.get(gate)
-            if roi:
-                x1, y1, x2, y2 = roi
-                frame = frame[int(y1 * h0):int(y2 * h0), int(x1 * w0):int(x2 * w0)]
-
-            ts = int(time.time() * 1000)
             det = self._detect_plate(frame)
             if det is None:
-                miss_rel = os.path.join(self.debug_dir, f"{ts}_miss.jpg")
-                cv2.imwrite(miss_rel, frame)
-                elapsed = int((time.time() - t0) * 1000)
-                self._log_csv(miss_rel, "", "NONE", 0.0, 0.0, False, elapsed)
-                print(f"[ALPR {gate}] Không tìm thấy biển số ({elapsed} ms)")
                 return {"success": False, "error": "Không tìm thấy biển số"}
-
             crop, bbox, det_conf, cls_name = det
-            crop_rel = os.path.join(self.debug_dir, f"{ts}_crop.jpg")
-            full_rel = os.path.join(self.debug_dir, f"{ts}_full.jpg")
-            cv2.imwrite(crop_rel, crop)
-            vis = frame.copy()
-            cv2.rectangle(vis, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 2)
-            cv2.imwrite(full_rel, vis)
-
             cands = []
             for vname, im in self._make_variants(crop):
                 res = self.reader.readtext(im, allowlist=ALLOWLIST, detail=1, paragraph=False)
@@ -193,30 +163,87 @@ class LocalALPR:
                     # Thoát sớm nếu ảnh đầu tiên (clahe) đã đọc đúng chuẩn biển VN với độ tin cậy cao
                     if valid and conf >= 0.80:
                         break
-
-            elapsed = int((time.time() - t0) * 1000)
             if not cands:
-                self._log_csv(full_rel, crop_rel, "UNREADABLE", 0.0, round(det_conf, 3), False, elapsed)
-                print(f"[ALPR {gate}] Không đọc được ký tự ({elapsed} ms)")
-                return {"success": False, "error": "Không đọc được ký tự"}
-
+                return {"success": False, "error": "Không đọc được ký tự", "bbox": bbox,
+                        "detect_confidence": round(det_conf, 3)}
             best = max(cands, key=lambda c: c["conf"] + (0.5 if c["valid"] else 0.0))
             agree = sum(1 for c in cands if c["plate"] == best["plate"])
-            reliable = bool(best["valid"]) and (agree >= 2 or best["conf"] >= 0.70)
-
-            out = {
+            return {
                 "success": True,
                 "plate": best["plate"],
                 "ocr_confidence": round(best["conf"], 3),
                 "detect_confidence": round(det_conf, 3),
-                "reliable": reliable,
-                "time_ms": elapsed,
+                "reliable": bool(best["valid"]) and (agree >= 2 or best["conf"] >= 0.70),
+                "bbox": bbox,
             }
-            self._log_csv(full_rel, crop_rel, out["plate"], out["ocr_confidence"],
-                          out["detect_confidence"], out["reliable"], elapsed)
-            print(f"[ALPR {gate}] {out['plate']} | OCR {out['ocr_confidence']} | YOLO {out['detect_confidence']} "
-                  f"| tin cậy: {out['reliable']} | {elapsed} ms")
-            return out
+
+
+# ---------- Log đánh giá ALPR (cho cả nguồn server và local) ----------
+EVAL_HEADER = ["Thời gian", "Ảnh toàn cảnh", "Ảnh cắt biển",
+               "Biển dự đoán (Pred)", "Biển thực tế (True)",
+               "OCR_Conf", "YOLO_Conf", "Đáng tin", "Thời gian (ms)", "Nguồn",
+               "Thời gian nhận diện (ms)", "Ghi chú"]
+# "Thời gian (ms)" = tổng (kể cả lỗi server, chờ nạp mô hình); "Thời gian nhận diện (ms)" = chỉ phần đọc biển của nguồn đã dùng
+
+
+class AlprLogger:
+    def __init__(self, debug_dir="debug", csv_file="eval_alpr_log.csv"):
+        self.debug_dir = debug_dir
+        self.csv_file = csv_file
+        self.lock = threading.Lock()
+        os.makedirs(self.debug_dir, exist_ok=True)
+        self._check_header()
+
+    def _check_header(self):
+        """File CSV có tiêu đề khác EVAL_HEADER (bản cũ) -> đổi tên thành eval_alpr_log_cu.csv rồi tạo file mới."""
+        if not os.path.exists(self.csv_file):
+            return
+        with open(self.csv_file, newline="", encoding="utf-8-sig") as f:
+            header = next(csv.reader(f), None)
+        if header == EVAL_HEADER:
+            return
+        base, ext = os.path.splitext(self.csv_file)
+        old = f"{base}_cu{ext}"
+        if os.path.exists(old):                      # không ghi đè bản cũ đã đổi tên trước đó
+            old = f"{base}_cu_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}"
+        os.rename(self.csv_file, old)
+        print(f"[ALPR LOG] {self.csv_file} co tieu de cu -> doi ten thanh {old}, tao file moi")
+
+    def log(self, frame, res, source, time_ms, rec_ms=0, note=""):
+        """frame: ảnh đã cắt ROI đúng như lúc nhận diện; res["bbox"] (nếu có) tính trên frame này."""
+        ts = int(time.time() * 1000)
+        bbox = res.get("bbox")
+        full_rel = crop_rel = ""
+        if bbox:
+            x1, y1, x2, y2 = (int(v) for v in bbox)
+            crop_rel = os.path.join(self.debug_dir, f"{ts}_crop.jpg")
+            full_rel = os.path.join(self.debug_dir, f"{ts}_full.jpg")
+            cv2.imwrite(crop_rel, frame[max(0, y1):y2, max(0, x1):x2])
+            vis = frame.copy()
+            cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.imwrite(full_rel, vis)
+        elif res.get("error") == "Không tìm thấy biển số":
+            full_rel = os.path.join(self.debug_dir, f"{ts}_miss.jpg")
+            cv2.imwrite(full_rel, frame)
+        if res.get("success"):
+            pred = res.get("plate", "")
+        elif res.get("server_error"):
+            pred = "SERVER_ERROR"
+        elif bbox:
+            pred = "UNREADABLE"
+        else:
+            pred = "NONE"
+        full_link = f'=HYPERLINK("{full_rel}", "{os.path.basename(full_rel)}")' if full_rel else ""
+        crop_link = f'=HYPERLINK("{crop_rel}", "{os.path.basename(crop_rel)}")' if crop_rel else ""
+        with self.lock:
+            is_new = not os.path.exists(self.csv_file)
+            with open(self.csv_file, "a", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                if is_new:
+                    w.writerow(EVAL_HEADER)
+                w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), full_link, crop_link, pred, "",
+                            res.get("ocr_confidence", 0.0) or 0.0, res.get("detect_confidence", 0.0) or 0.0,
+                            bool(res.get("reliable", False)), time_ms, source, rec_ms, note])
 
 
 # ---------- Tiện ích ----------
@@ -253,6 +280,7 @@ def fmt_duration(seconds):
 
 
 def img_to_jpeg(frame):
+    """Mã hóa ảnh thành JPEG (bytes). Trang web lấy ảnh qua /snap/<cổng> thay vì nhúng base64 vào /api/state."""
     if frame is None:
         return None
     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -266,14 +294,14 @@ def make_placeholder(text="NO CAMERA"):
     return img
 
 
-# ---------- Bộ đọc Camera chạy nền ----------
+# ---------- Bộ đọc Camera chạy nền (Hỗ trợ Live Stream + Chụp ảnh không xung đột) ----------
 class CameraStream:
     def __init__(self, idx, backend="opencv", size=(640, 480)):
         self.idx = idx
         self.backend = backend
         self.size = size
         self.frame = make_placeholder(f"CAM {idx} STARTING...")
-        self.last_ok = 0.0
+        self.last_ok = 0.0                      # thời điểm nhận khung hình THẬT gần nhất
         self.lock = threading.Lock()
         self.running = True
         self.cam = None
@@ -289,8 +317,8 @@ class CameraStream:
                 self.cam = None
         else:
             self.cam = cv2.VideoCapture(idx)
-            self.cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            self.cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))   # YUYV ở độ phân giải cao rất chậm
+            self.cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)                              # không giữ hàng đợi ảnh cũ
             self.cam.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
             self.cam.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
             if not self.cam.isOpened():
@@ -333,10 +361,12 @@ class CameraStream:
             time.sleep(0.01)
 
     def read(self):
+        """Khung hình để xem trực tiếp (có thể là ảnh 'NO CAMERA' nếu camera hỏng)."""
         with self.lock:
             return self.frame.copy() if self.frame is not None else None
 
     def read_sharp(self, n=4, gap=0.07):
+        """Lấy n khung hình thật liên tiếp, trả về khung nét nhất (đo bằng phương sai Laplacian)."""
         best, best_score = None, -1.0
         for i in range(n):
             f = self.read_real()
@@ -350,6 +380,8 @@ class CameraStream:
         return best
 
     def read_real(self, max_age=3.0):
+        """Khung hình THẬT để nhận diện biển số. Trả về None nếu camera hỏng hoặc ảnh quá cũ,
+        để không gửi ảnh 'NO CAMERA' lên server."""
         with self.lock:
             if self.frame is None or time.time() - self.last_ok > max_age:
                 return None
@@ -484,34 +516,38 @@ class DB:
 class State:
     def __init__(self):
         self.lock = threading.RLock()
-        self.mode = "auto"
-        self.inside = {}
+        self.mode = "auto"        # "auto" hoặc "manual"
+        self.inside = {}          # plate -> t_in (giữ thứ tự xe vào)
         self.pending = []
         self.slot_plate = {}
         self.slots = None
         self.prev_occ = None
 
-        self.snap_jpg = {"in": None, "out": None}
-        self.snap_ver = {"in": 0, "out": 0}
+        # Thông tin hiển thị trên giao diện
+        self.snap_jpg = {"in": None, "out": None}      # ảnh chụp mới nhất (JPEG)
+        self.snap_ver = {"in": 0, "out": 0}            # tăng mỗi khi có ảnh mới -> trang web chỉ tải khi đổi
         self.plate_text = {"in": "", "out": ""}
+        self.plate_src = {"in": "", "out": ""}        # nguồn đọc biển hiển thị ở mỗi cổng: "server" / "local"
+        self.reader = None                             # PlateReader, gán trong main()
         self.info = {
             "time_in": "",
             "time_out": "",
             "duration": "",
             "fee": "",
-            "status_msg": "Hệ thống sẵn sàng (Chạy độc lập trên Pi 4)",
+            "status_msg": "Hệ thống sẵn sàng",
             "status_ok": True,
         }
         self.gate = {"in": "Đóng", "out": "Đóng"}
-        self.manual_trigger = None
+        self.manual_trigger = None  # "in" hoặc "out" khi bấm nút trên web
 
-    def set_snap(self, gate, frame, text):
-        jpg = img_to_jpeg(frame)
+    def set_snap(self, gate, frame, text, source=""):
+        jpg = img_to_jpeg(frame)                      # mã hóa ngoài khóa cho nhẹ
         with self.lock:
             if jpg:
                 self.snap_jpg[gate] = jpg
                 self.snap_ver[gate] += 1
             self.plate_text[gate] = text
+            self.plate_src[gate] = source
 
     def update_slots(self, snap):
         with self.lock:
@@ -559,13 +595,182 @@ class State:
                 "info": dict(self.info),
                 "gate": dict(self.gate),
                 "slots": slots,
+                # Trường mới (thông tin nhận diện biển số)
+                "alpr_mode": self.reader.mode if self.reader else "",
+                "alpr_source": self.reader.last_source if self.reader else "",
+                "server_online": self.reader.server_online if self.reader else None,
+                "alpr_loading": self.reader.loading if self.reader else False,
+                "plate_in_source": self.plate_src["in"],
+                "plate_out_source": self.plate_src["out"],
             }
 
 
-# ---------- Điều khiển Cổng ----------
+# ---------- Xử lý nhận diện & Điều khiển Cổng ----------
+_http = requests.Session()
+
+
+def crop_roi(frame, gate):
+    """Cắt vùng quanh biển theo PLATE_ROI (tỉ lệ 0-1) của từng cổng; None = giữ cả khung."""
+    roi = cfg.PLATE_ROI.get(gate)
+    if not roi:
+        return frame
+    h0, w0 = frame.shape[:2]
+    x1, y1, x2, y2 = roi
+    return frame[int(y1 * h0):int(y2 * h0), int(x1 * w0):int(x2 * w0)]
+
+
+def recognize_server(frame, gate):
+    """Gửi ảnh (đã cắt ROI) lên server_alpr.py. Lỗi kết nối / HTTP -> thêm cờ server_error=True.
+    bbox trả về được quy đổi lại theo kích thước frame (trước khi thu nhỏ để gửi)."""
+    t0 = time.time()
+    h, w = frame.shape[:2]
+    max_w = cfg.SEND_MAX_WIDTH                             # chỉ thu nhỏ nếu ảnh quá to, không phóng to
+    send = frame
+    if w > max_w:
+        send = cv2.resize(frame, (max_w, int(h * max_w / w)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", send, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    data = buf.tobytes()
+    try:                                                   # ảnh ĐÚNG như server nhận -> đem thử trên server để so sánh
+        with open(os.path.join(tempfile.gettempdir(), f"last_sent_{gate}.jpg"), "wb") as fh:
+            fh.write(data)
+    except OSError:
+        pass
+    t1 = time.time()
+    try:
+        r = _http.post(cfg.SERVER_URL, files={"image": ("frame.jpg", data, "image/jpeg")},
+                       timeout=cfg.SERVER_TIMEOUT)
+        try:
+            res = r.json()
+        except ValueError:
+            res = {"success": False, "error": f"Server lỗi HTTP {r.status_code}", "server_error": True}
+    except requests.RequestException as e:
+        res = {"success": False, "error": f"Lỗi kết nối server: {e}", "server_error": True}
+    t2 = time.time()
+    if res.get("bbox") and send is not frame:              # quy đổi bbox về kích thước frame gốc
+        k = w / float(send.shape[1])
+        res["bbox"] = [int(v * k) for v in res["bbox"]]
+    print(f"[ALPR {gate}] khung {w}x{h} -> gửi {send.shape[1]}x{send.shape[0]} ({len(data)//1024} KB) | "
+          f"mã hóa {t1 - t0:.2f}s, server {t2 - t1:.2f}s | kết quả: {res.get('plate')} "
+          f"(conf {res.get('ocr_confidence')}, ok={res.get('success')}, err={res.get('error')})")
+    return res
+
+
+def health_url(url):
+    """http://host:5000/recognize -> http://host:5000/health"""
+    p = urlsplit(url)
+    return urlunsplit((p.scheme, p.netloc, "/health", "", ""))
+
+
+class PlateReader:
+    """Chọn nơi nhận diện biển số theo chế độ server / local / auto và ghi log đánh giá."""
+
+    def __init__(self, mode, model_path, det_conf, logger, preload="on_offline"):
+        self.mode = mode
+        self.model_path = model_path
+        self.det_conf = det_conf
+        self.logger = logger
+        self.preload = preload           # chỉ dùng ở chế độ auto: "on_offline" / "startup" / "lazy"
+        self.local = None
+        self.load_lock = threading.Lock()
+        self.loading = False             # đang nạp LocalALPR (hiện "Đang nạp mô hình dự phòng" trên dashboard)
+        self.load_failed = False
+        self.last_source = ""            # nguồn của lần đọc gần nhất: "server" / "local"
+        self.server_online = None        # laptop có trả lời không (cập nhật mỗi lần gửi + luồng kiểm tra); None = chưa kiểm tra
+        self.local_until = 0.0           # auto: dùng LocalALPR tới thời điểm này rồi mới thử lại server
+        if mode == "local":
+            self._load_local()
+        elif mode == "auto" and preload == "startup":
+            self._start_preload("khoi dong")
+
+    def _load_local(self):
+        """Nạp LocalALPR (một lần, giữ lại). Đang có luồng khác nạp thì chờ luồng đó xong."""
+        with self.load_lock:
+            if self.local is None and not self.load_failed:
+                self.loading = True
+                t0 = time.time()
+                try:
+                    self.local = LocalALPR(model_path=self.model_path, det_conf=self.det_conf)
+                    print(f"[ALPR] Da nap LocalALPR du phong sau {time.time() - t0:.1f}s")
+                except Exception as e:   # thiếu torch/easyocr hoặc file mô hình -> không thử nạp lại mãi
+                    self.load_failed = True
+                    print(f"[ALPR] Khong nap duoc LocalALPR: {type(e).__name__}: {e}")
+                finally:
+                    self.loading = False
+            return self.local
+
+    def _start_preload(self, reason):
+        """Nạp LocalALPR trong luồng nền để không chặn vòng lặp cổng."""
+        if self.local is None and not self.loading and not self.load_failed:
+            print(f"[ALPR] Bat dau nap nen LocalALPR du phong ({reason})")
+            self.loading = True          # đặt ngay để dashboard hiện trạng thái đang nạp
+            threading.Thread(target=self._load_local, daemon=True).start()
+
+    def _local(self, frame, gate, notes):
+        """Đọc bằng LocalALPR. Trả về (kết quả, thời gian nhận diện ms) - không tính thời gian chờ nạp mô hình."""
+        tw = time.time()
+        was_ready = self.local is not None
+        local = self._load_local()
+        if not was_ready:
+            notes.append(f"Chờ nạp mô hình dự phòng {time.time() - tw:.1f}s")
+        if local is None:
+            return {"success": False, "error": "Không nạp được LocalALPR"}, 0
+        t0 = time.time()
+        res = local.recognize(frame)
+        rec_ms = int((time.time() - t0) * 1000)
+        print(f"[ALPR {gate}] LOCAL {rec_ms / 1000:.2f}s | kết quả: {res.get('plate')} "
+              f"(conf {res.get('ocr_confidence')}, ok={res.get('success')}, err={res.get('error')})")
+        return res, rec_ms
+
+    def set_server_online(self, online):
+        if online != self.server_online:
+            print(f"[ALPR] Server laptop {'DA KET NOI' if online else 'MAT KET NOI'}: {cfg.SERVER_URL}")
+        self.server_online = online
+        if online and self.mode == "auto" and self.local_until:
+            self.local_until = 0.0       # laptop trả lời lại -> quay về server ngay
+        if not online and self.mode == "auto" and self.preload == "on_offline":
+            self._start_preload("laptop mat ket noi")
+
+    def recognize(self, frame, gate):
+        t0 = time.time()
+        frame = crop_roi(frame, gate)
+        notes = []                       # ghi chú cho cột "Ghi chú" của eval_alpr_log.csv
+        use_local = self.mode == "local" or (self.mode == "auto" and time.time() < self.local_until)
+        if use_local:
+            res, rec_ms = self._local(frame, gate, notes)
+            source = "local"
+        else:
+            ts = time.time()
+            res, source = recognize_server(frame, gate), "server"
+            rec_ms = int((time.time() - ts) * 1000)
+            self.set_server_online(not res.get("server_error"))
+            if res.get("server_error"):
+                notes.append(f"Lỗi server sau {rec_ms} ms ({res.get('error', '').split(':')[0]})")
+                if self.mode == "auto":
+                    self.local_until = time.time() + cfg.ALPR_RETRY_SERVER
+                    print(f"[ALPR] auto: laptop khong tra loi -> dung LocalALPR {cfg.ALPR_RETRY_SERVER}s")
+                    notes.append("chuyển sang LocalALPR")
+                    res, rec_ms = self._local(frame, gate, notes)
+                    source = "local"
+        res["source"] = source
+        self.last_source = source
+        self.logger.log(frame, res, source, int((time.time() - t0) * 1000), rec_ms, "; ".join(notes))
+        return res
+
+
+def server_health(reader, stop):
+    """Kiểm tra laptop định kỳ để đèn trạng thái trên dashboard đúng cả khi chưa có xe."""
+    while not stop.is_set():
+        try:
+            ok = requests.get(health_url(cfg.SERVER_URL), timeout=cfg.SERVER_TIMEOUT).ok
+        except requests.RequestException:
+            ok = False
+        reader.set_server_online(ok)
+        stop.wait(cfg.SERVER_HEALTH_EVERY)
+
+
 class GateController:
-    def __init__(self, hw, state, db, alpr):
-        self.hw, self.state, self.db, self.alpr = hw, state, db, alpr
+    def __init__(self, hw, state, db, reader):
+        self.hw, self.state, self.db, self.reader = hw, state, db, reader
 
     @staticmethod
     def is_reliable(res):
@@ -594,15 +799,16 @@ class GateController:
         return None, ("notinside" if self.is_reliable(res) else "unreliable")
 
     def read_plate(self, gate, matcher, attempts=None):
+        """Chụp và nhận diện tối đa `attempts` lần (mặc định MAX_ATTEMPTS)."""
         status, res, last_frame = "unreadable", {}, None
         for _ in range(attempts or cfg.MAX_ATTEMPTS):
             frame = self.hw.capture(gate)
-            if frame is None:
+            if frame is None:                          # camera hỏng: không gửi ảnh lên server
                 status = "nocamera"
                 time.sleep(cfg.RETRY_DELAY)
                 continue
             last_frame = frame
-            res = self.alpr.recognize(frame, gate)
+            res = self.reader.recognize(frame, gate)
             plate, status = matcher(res)
             if plate or status in ("unregistered", "notinside"):
                 return plate, status, res, last_frame
@@ -628,6 +834,7 @@ class GateController:
             self.state.gate[gate] = "Đóng"
 
     def deny(self, gate, msg):
+        """Từ chối: báo lên giao diện, chờ xe rời cảm biến rồi nghỉ một chút để khỏi gọi server liên tục."""
         with self.state.lock:
             self.state.info["status_msg"] = msg
             self.state.info["status_ok"] = False
@@ -638,28 +845,30 @@ class GateController:
     def handle_entry(self):
         plate, status, res, frame = self.read_plate("in", self.match_entry)
         shown = plate or res.get("plate") or "---"
-        self.state.set_snap("in", frame, shown)
+        self.state.set_snap("in", frame, shown, res.get("source", ""))
 
         if status != "ok":
             return self.deny("in", f"Cổng vào từ chối ({shown}): {MESSAGES.get(status, status)}")
+
         if plate in self.state.inside:
             return self.deny("in", f"Từ chối ({plate}): {MESSAGES['inside']}")
         if self.state.free_slots() <= 0:
             return self.deny("in", f"Từ chối ({plate}): {MESSAGES['full']}")
 
         now = time.time()
-        self.db.enter(plate, now)
+        final_plate = plate
+        self.db.enter(final_plate, now)
         with self.state.lock:
-            self.state.inside[plate] = now
-            self.state.pending.append(plate)
-            self.state.plate_text["in"] = plate
+            self.state.inside[final_plate] = now
+            self.state.pending.append(final_plate)
+            self.state.plate_text["in"] = final_plate
             self.state.info["time_in"] = fmt_time(now)
             self.state.info["time_out"] = ""
             self.state.info["duration"] = ""
             self.state.info["fee"] = "0 VNĐ"
-            self.state.info["status_msg"] = f"Mời xe {plate} vào bãi"
+            self.state.info["status_msg"] = f"Mời xe {final_plate} vào bãi"
             self.state.info["status_ok"] = True
-        print(f"[XE VAO] {plate} lúc {fmt_time(now)}")
+        print(f"[XE VAO] {final_plate} lúc {fmt_time(now)}")
         self.pass_barrier("in")
 
     def checkout(self, plate, now):
@@ -682,7 +891,7 @@ class GateController:
     def handle_exit(self):
         plate, status, res, frame = self.read_plate("out", self.match_exit)
         shown = plate or res.get("plate") or "---"
-        self.state.set_snap("out", frame, shown)
+        self.state.set_snap("out", frame, shown, res.get("source", ""))
 
         if status != "ok":
             return self.deny("out", f"Cổng ra từ chối ({shown}): {MESSAGES.get(status, status)}")
@@ -692,6 +901,8 @@ class GateController:
         self.pass_barrier("out")
 
     def toggle_gate(self, gate):
+        """THỦ CÔNG: chỉ điều khiển servo (bấm 1 lần mở, bấm lần nữa đóng).
+        Không chụp ảnh, không nhận diện biển số, không ghi database."""
         name = "VÀO" if gate == "in" else "RA"
         with self.state.lock:
             opening = self.state.gate[gate] != "Mở"
@@ -703,6 +914,7 @@ class GateController:
         print(f"[THU CONG] Cổng {name}: {'MỞ' if opening else 'ĐÓNG'}")
 
     def close_open_gates(self):
+        """Khi chuyển sang TỰ ĐỘNG: đóng các cổng còn đang mở thủ công."""
         for gate in ("in", "out"):
             with self.state.lock:
                 is_open = self.state.gate[gate] == "Mở"
@@ -715,12 +927,14 @@ class GateController:
             self.state.manual_trigger = None
             manual = self.state.mode == "manual"
 
+        # ---- THỦ CÔNG: nút trên web điều khiển servo, bỏ qua cảm biến IR + nhận diện ----
         if manual:
             if trig:
                 self.toggle_gate(trig)
                 return True
             return False
 
+        # ---- TỰ ĐỘNG: cảm biến IR -> nhận diện biển số -> mở cổng ----
         if trig:
             with self.state.lock:
                 self.state.info["status_msg"] = "Đang ở chế độ TỰ ĐỘNG - chuyển sang THỦ CÔNG để bấm mở cổng"
@@ -765,7 +979,9 @@ INDEX_HTML = """<!doctype html>
     padding: 12px; font-size: 28px; font-weight: 800; letter-spacing: 1px;
     border-bottom: 2px solid #adb5bd;
   }
-  .main-grid { display: grid; grid-template-columns: 1fr 1fr 340px; gap: 10px; padding: 10px; }
+  .main-grid {
+    display: grid; grid-template-columns: 1fr 1fr 340px; gap: 10px; padding: 10px;
+  }
   .cam-panel {
     background: #fff; border: 2px solid #ced4da; padding: 10px;
     display: flex; flex-direction: column; align-items: center;
@@ -775,10 +991,11 @@ INDEX_HTML = """<!doctype html>
     width: 100%; aspect-ratio: 4/3; background: #222; border: 1px solid #999;
     overflow: hidden; display: flex; align-items: center; justify-content: center;
   }
-  .live-box img { width: 100%; height: 100%; object-fit: contain; }
+  .live-box img { width: 100%; height: 100%; object-fit: cover; }
   .snap-box {
     width: 75%; aspect-ratio: 4/3; background: #fff; border: 2px solid #adb5bd;
-    margin-top: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden;
+    margin-top: 12px; display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
   }
   .snap-box img { width: 100%; height: 100%; object-fit: contain; }
   .snap-empty { color: #888; font-size: 14px; }
@@ -786,7 +1003,17 @@ INDEX_HTML = """<!doctype html>
     width: 90%; height: 42px; border: 2px solid #495057; margin-top: 12px;
     display: flex; align-items: center; justify-content: center;
     font-size: 24px; font-weight: 800; letter-spacing: 2px; background: #fff; color: #000;
+    gap: 10px;
   }
+  /* Nhãn nguồn đọc biển số (server = laptop, local = Pi) */
+  .src-badge {
+    font-size: 11px; font-weight: 700; letter-spacing: 0; padding: 2px 6px; border-radius: 4px;
+    color: #fff; display: none;
+  }
+  .src-badge.server { background: #1864ab; display: inline-block; }
+  .src-badge.local { background: #e67700; display: inline-block; }
+
+  /* Cột phải */
   .right-panel { display: flex; flex-direction: column; gap: 10px; }
   .clock-box {
     background: #fff; border: 2px solid #adb5bd; padding: 10px;
@@ -804,11 +1031,14 @@ INDEX_HTML = """<!doctype html>
     font-size: 16px; font-weight: 700; padding: 0 8px;
   }
   .info-val.count { background: #32ff00; font-size: 20px; border-color: #2b8a3e; }
+
   .ctrl-panel {
     background: #fff; border: 2px solid #adb5bd; padding: 10px;
     display: flex; flex-direction: column; gap: 10px;
   }
-  .mode-bar { background: #0951d6; padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mode-bar {
+    background: #0951d6; padding: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
   .btn {
     height: 44px; border: 1px solid #333; font-size: 15px; font-weight: 700;
     cursor: pointer; transition: 0.15s; color: #000;
@@ -818,16 +1048,26 @@ INDEX_HTML = """<!doctype html>
   .btn-manual.active { background: #f59f00; color: #000; border: 2px solid #fff; }
   .btn-auto { background: #e9ecef; }
   .btn-auto.active { background: #1864ab; color: #fff; border: 2px solid #fff; }
+
   .gate-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .btn-gate { background: #ff0000; color: #000; font-size: 16px; }
   .btn-gate:hover { background: #e03131; color: #fff; }
+
   .status-footer {
     background: #fff; border: 2px solid #adb5bd; padding: 10px;
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
   }
   .status-text { font-size: 14px; font-weight: 700; color: #2b8a3e; flex: 1; }
   .status-text.err { color: #c92a2a; }
+  .status-col { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  /* Chế độ ALPR + đèn trạng thái laptop */
+  .alpr-line { font-size: 13px; font-weight: 700; color: #343a40; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #adb5bd; display: inline-block; }
+  .dot.on { background: #2b8a3e; }
+  .dot.off { background: #c92a2a; }
   .btn-exit { background: #ff0000; width: 130px; height: 42px; font-weight: 700; cursor: pointer; border: 1px solid #333; }
+
+  /* Thanh 6 ô đỗ bên dưới */
   .slots-bar {
     margin: 0 10px 10px; background: #fff; border: 2px solid #ced4da; padding: 8px 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -843,28 +1083,51 @@ INDEX_HTML = """<!doctype html>
 <body>
 <div class="app-window">
   <div class="header-bar">BÃI ĐỖ XE THÔNG MINH</div>
+
   <div class="main-grid">
+    <!-- CỘT 1: CAMERA VÀO -->
     <div class="cam-panel">
       <div class="cam-title">CAMERA VÀO</div>
       <div class="live-box"><img src="/video_feed/in" alt="Camera Vào"></div>
       <div class="snap-box" id="snap_in_box"><span class="snap-empty">Ảnh chụp xe vào</span></div>
-      <div class="plate-box" id="plate_in"></div>
+      <div class="plate-box"><span id="plate_in"></span><span class="src-badge" id="src_in"></span></div>
     </div>
+
+    <!-- CỘT 2: CAMERA RA -->
     <div class="cam-panel">
       <div class="cam-title">CAMERA RA</div>
       <div class="live-box"><img src="/video_feed/out" alt="Camera Ra"></div>
       <div class="snap-box" id="snap_out_box"><span class="snap-empty">Ảnh chụp xe ra</span></div>
-      <div class="plate-box" id="plate_out"></div>
+      <div class="plate-box"><span id="plate_out"></span><span class="src-badge" id="src_out"></span></div>
     </div>
+
+    <!-- CỘT 3: THÔNG TIN & ĐIỀU KHIỂN -->
     <div class="right-panel">
       <div class="clock-box" id="clock">--:--:-- - --/--/----</div>
+
       <div class="info-panel">
-        <div class="info-row"><div class="info-label">SỐ XE</div><div class="info-val count" id="count_inside">0</div></div>
-        <div class="info-row"><div class="info-label">VÀO</div><div class="info-val" id="time_in"></div></div>
-        <div class="info-row"><div class="info-label">RA</div><div class="info-val" id="time_out"></div></div>
-        <div class="info-row"><div class="info-label">TỔNG</div><div class="info-val" id="duration"></div></div>
-        <div class="info-row"><div class="info-label">TIỀN</div><div class="info-val" id="fee"></div></div>
+        <div class="info-row">
+          <div class="info-label">SỐ XE</div>
+          <div class="info-val count" id="count_inside">0</div>
+        </div>
+        <div class="info-row">
+          <div class="info-label">VÀO</div>
+          <div class="info-val" id="time_in"></div>
+        </div>
+        <div class="info-row">
+          <div class="info-label">RA</div>
+          <div class="info-val" id="time_out"></div>
+        </div>
+        <div class="info-row">
+          <div class="info-label">TỔNG</div>
+          <div class="info-val" id="duration"></div>
+        </div>
+        <div class="info-row">
+          <div class="info-label">TIỀN</div>
+          <div class="info-val" id="fee"></div>
+        </div>
       </div>
+
       <div class="ctrl-panel">
         <div class="mode-bar">
           <button class="btn btn-manual" id="btn_manual" onclick="setMode('manual')">THỦ CÔNG</button>
@@ -875,17 +1138,26 @@ INDEX_HTML = """<!doctype html>
           <button class="btn btn-gate" id="btn_gate_out" onclick="triggerGate('out')">MỞ CỔNG RA</button>
         </div>
       </div>
+
       <div class="status-footer">
-        <div class="status-text" id="status_msg">Hệ thống sẵn sàng</div>
+        <div class="status-col">
+          <div class="status-text" id="status_msg">Hệ thống sẵn sàng</div>
+          <div class="alpr-line">ALPR: <span id="alpr_mode">-</span>
+            | Laptop: <span class="dot" id="server_dot"></span><span id="server_txt">-</span>
+            <span id="alpr_loading" style="color:#e67700"></span></div>
+        </div>
         <button class="btn-exit" onclick="exitApp()">THOÁT</button>
       </div>
     </div>
   </div>
+
+  <!-- Sơ đồ 6 vị trí đỗ -->
   <div class="slots-bar">
     <b>Vị trí đỗ (<span id="free_slots">6/6</span> trống):</b>
     <div class="slots-grid" id="slots_grid"></div>
   </div>
 </div>
+
 <script>
 function updateClock() {
   const d = new Date();
@@ -896,19 +1168,48 @@ function updateClock() {
 }
 setInterval(updateClock, 1000);
 updateClock();
-async function setMode(m) { await fetch('/api/mode/' + m, { method: 'POST' }); tick(); }
-async function triggerGate(g) { await fetch('/api/trigger/' + g, { method: 'POST' }); tick(); }
+
+async function setMode(m) {
+  await fetch('/api/mode/' + m, { method: 'POST' });
+  tick();
+}
+
+async function triggerGate(g) {
+  await fetch('/api/trigger/' + g, { method: 'POST' });
+  tick();
+}
+
 function exitApp() {
-  window.close();
+  window.close();   // trình duyệt thường chặn lệnh này; chế độ kiosk thì thoát bằng Alt+F4
   document.getElementById('status_msg').textContent = 'Nhấn Alt+F4 để thoát chế độ toàn màn hình';
 }
+
 const snapV = { 'in': 0, 'out': 0 };
+
 async function tick() {
   try {
-    const d = await (await fetch('/api/state')).json();
+    const res = await fetch('/api/state');
+    const d = await res.json();
+
     document.getElementById('count_inside').textContent = d.count_inside;
     document.getElementById('plate_in').textContent = d.plate_in || '';
     document.getElementById('plate_out').textContent = d.plate_out || '';
+
+    // Nhãn nguồn đọc biển (server / local) cạnh biển số của từng cổng
+    for (const g of ['in', 'out']) {
+      const src = d['plate_' + g + '_source'] || '';
+      const b = document.getElementById('src_' + g);
+      b.textContent = src === 'server' ? 'LAPTOP' : (src === 'local' ? 'PI' : '');
+      b.className = 'src-badge ' + src;
+    }
+
+    // Chế độ ALPR và đèn trạng thái laptop
+    document.getElementById('alpr_mode').textContent = d.alpr_mode || '-';
+    document.getElementById('server_dot').className = 'dot ' + (d.server_online ? 'on' : 'off');
+    document.getElementById('server_txt').textContent = d.server_online ? 'online' : 'offline';
+    document.getElementById('alpr_loading').textContent = d.alpr_loading ? '| Đang nạp mô hình dự phòng...' : '';
+
+    // Chỉ tải lại ảnh chụp khi có ảnh mới (tránh nhấp nháy và đỡ tốn băng thông)
     for (const g of ['in', 'out']) {
       const v = d['snap_' + g + '_v'];
       if (v > 0 && v !== snapV[g]) {
@@ -916,15 +1217,19 @@ async function tick() {
         document.getElementById('snap_' + g + '_box').innerHTML = '<img src="/snap/' + g + '?v=' + v + '">';
       }
     }
+
     document.getElementById('time_in').textContent = d.info.time_in || '';
     document.getElementById('time_out').textContent = d.info.time_out || '';
     document.getElementById('duration').textContent = d.info.duration || '';
     document.getElementById('fee').textContent = d.info.fee || '';
+
     const st = document.getElementById('status_msg');
     st.textContent = d.info.status_msg || '';
     st.className = 'status-text' + (d.info.status_ok ? '' : ' err');
+
     document.getElementById('btn_manual').className = 'btn btn-manual' + (d.mode === 'manual' ? ' active' : '');
     document.getElementById('btn_auto').className = 'btn btn-auto' + (d.mode === 'auto' ? ' active' : '');
+
     const manual = d.mode === 'manual';
     for (const g of ['in', 'out']) {
       const b = document.getElementById('btn_gate_' + g);
@@ -933,6 +1238,7 @@ async function tick() {
       b.disabled = !manual;
       b.style.opacity = manual ? 1 : 0.4;
     }
+
     document.getElementById('free_slots').textContent = d.free + '/' + d.total;
     const sg = document.getElementById('slots_grid');
     sg.innerHTML = '';
@@ -1030,17 +1336,28 @@ def sim_console(hw):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", action="store_true", help="chạy giả lập")
-    ap.add_argument("--model", default="best.pt", help="đường dẫn file YOLO biển số (mặc định best.pt)")
+    ap.add_argument("--server", help="ghi đè SERVER_URL")
+    ap.add_argument("--model", default="best.pt", help="file YOLO biển số cho LocalALPR (mặc định best.pt)")
+    ap.add_argument("--alpr", choices=ALPR_MODES, default=cfg.ALPR_MODE,
+                    help="nơi nhận diện biển số: server (laptop), local (Pi), auto (server, lỗi thì Pi)")
     args = ap.parse_args()
+    if args.server:
+        cfg.SERVER_URL = args.server
 
-    alpr = LocalALPR(model_path=args.model, det_conf=getattr(cfg, "ALPR_DET_CONF", 0.4))
+    reader = PlateReader(args.alpr, args.model, getattr(cfg, "ALPR_DET_CONF", 0.4), AlprLogger(),
+                         preload=cfg.ALPR_PRELOAD)
+    print(f"[INFO] Che do ALPR: {args.alpr} (nap du phong: {cfg.ALPR_PRELOAD}) | Server: {cfg.SERVER_URL} "
+          f"| Model local: {args.model}")
+
     state, db = State(), DB(cfg.DB_FILE)
+    state.reader = reader
     for plate, t_in in db.open_sessions():
         state.inside[plate] = t_in
 
     hw = SimHardware() if args.sim else PiHardware()
     stop = threading.Event()
     threading.Thread(target=poll_slots, args=(state, stop), daemon=True).start()
+    threading.Thread(target=server_health, args=(reader, stop), daemon=True).start()
     threading.Thread(
         target=lambda: make_app(state, hw).run(host="0.0.0.0", port=cfg.DASHBOARD_PORT, debug=False,
                                                use_reloader=False, threaded=True),
@@ -1049,9 +1366,9 @@ def main():
     if args.sim:
         threading.Thread(target=sim_console, args=(hw,), daemon=True).start()
 
-    print(f"[INFO] Hệ thống chạy độc lập tại: http://localhost:{cfg.DASHBOARD_PORT}")
+    print(f"[INFO] Giao dien moi san sang tai: http://localhost:{cfg.DASHBOARD_PORT} | Server ALPR: {cfg.SERVER_URL}")
     try:
-        GateController(hw, state, db, alpr).run()
+        GateController(hw, state, db, reader).run()
     except KeyboardInterrupt:
         stop.set()
 

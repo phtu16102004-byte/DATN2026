@@ -1,9 +1,19 @@
 # ===== Cấu hình Raspberry Pi 4: chỉ cần sửa file này =====
 
 # --- Mạng ---
-SERVER_URL = "http://192.168.1.31:5000/recognize"   # IP laptop đang chạy server_alpr.py (xem bằng ipconfig)
+SERVER_URL = "http://192.168.137.1:5000/recognize"  # laptop chạy server_alpr.py (địa chỉ laptop khi phát Mobile Hotspot)
 SLOTS_URL = "http://127.0.0.1:5001/slots"            # parking_hybrid.py monitor --serve (chạy trên Pi)
 DASHBOARD_PORT = 8000                                # trang giám sát cho màn hình HDMI
+
+# --- Nhận diện biển số ---
+ALPR_MODE = "server"        # "server" (laptop), "local" (LocalALPR trên Pi), "auto" (server, lỗi thì Pi); ghi đè bằng --alpr
+SERVER_TIMEOUT = 3          # giây, chờ server_alpr.py trả lời tối đa
+SEND_MAX_WIDTH = 1280       # ảnh rộng hơn mức này thì thu nhỏ trước khi gửi lên server
+ALPR_RETRY_SERVER = 30      # giây, chế độ auto: laptop lỗi thì dùng LocalALPR chừng này rồi mới thử lại server
+ALPR_PRELOAD = "on_offline" # chế độ auto - lúc nạp LocalALPR dự phòng (nạp nền, nạp xong thì giữ lại):
+                            #   "on_offline" = ngay khi kiểm tra thấy laptop mất kết nối | "startup" = khi khởi động
+                            #   "lazy" = chỉ nạp khi có xe mà laptop không trả lời (xe phải chờ nạp)
+SERVER_HEALTH_EVERY = 5     # giây, chu kỳ kiểm tra laptop (/health) cho đèn trạng thái trên dashboard
 
 # --- Chân GPIO (số BCM, KHÔNG phải số thứ tự chân vật lý) ---
 PIN_IR_IN = 22          # cảm biến hồng ngoại cổng vào (Chân vật lý 15)

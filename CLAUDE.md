@@ -8,17 +8,18 @@ Cổng vào/ra có cảm biến hồng ngoại + servo barrier + camera đọc b
 smart_parking/
   pi/                     # CODE CHẠY TRÊN RASPBERRY PI 4
     pi_config.py          # cấu hình Pi: mạng, GPIO, camera, phí, thời gian
-    pi_gate.py            # điều khiển cổng + ALPR cục bộ (LocalALPR) + SQLite + dashboard web :8000
+    pi_gate.py            # điều khiển cổng + nhận diện biển số (--alpr server|local|auto) + SQLite + dashboard :8000
     parking_slots.py      # phát hiện 6 ô bằng ROI/trừ nền (roi-only) + web hiệu chỉnh :5001
     parking_hybrid.py     # ROI + YOLO (best_car.pt) xác nhận ô; import parking_slots
     best_car.pt           # YOLO phát hiện xe mô hình (ảnh top-down)
-  server_alpr.py          # Flask server nhận diện biển số chạy trên laptop :5000 (kiến trúc cũ / thử nghiệm)
+  pi_tren_pi/             # bản code + calib.json/slots.json/reference.png đang chạy trên Pi (lưu ngày 29/11, chỉ để đối chiếu)
+  server_alpr.py          # Flask server nhận diện biển số trên laptop :5000 (PHƯƠNG ÁN CHÍNH của pi_gate --alpr server)
   pi_client_test.py       # gửi 1 ảnh tới server_alpr để thử
   test_laptop.py          # thử slot_model.pt bằng webcam; test_yolo_nano.py: thử yolov8n.pt
   best.pt                 # YOLOv8n phát hiện biển số VN (= ket_qua_train/.../weights/best.pt)
   slot_model.pt           # mô hình xe đời trước (chỉ dùng trong test_laptop.py)
   yolov8n.pt              # YOLOv8n COCO gốc
-  calib.json              # 4 góc sa bàn (có thể từ phiên bản cũ 600x400)
+  calib.json              # 4 góc sa bàn từ phiên bản cũ 600x400, KHÔNG được dùng (Pi đọc calib.json trong thư mục chạy)
   dataset/ (109 ảnh top_*.jpg, chưa nhãn), debug/ (ảnh _crop/_full), test/ (ảnh thử)
 cho_trong/                # công cụ thu ảnh/gán nhãn/train xe: capture.py, autolabel.py, train.py, predict.py
                           # raw/images: 303 ảnh; split_dataset.py hiện trùng nội dung autolabel.py
@@ -31,21 +32,28 @@ Bị .gitignore: venv/, __pycache__/, cho_trong/, dataset/, debug/, nội dung v
 ## Mô hình
 | File | Mục đích | Nạp ở |
 |---|---|---|
-| best.pt | phát hiện biển số (lớp tên chứa "long" = biển 1 dòng) | `pi_gate.py` LocalALPR (`--model`), `server_alpr.py` (`MODEL_PATH`) |
-| EasyOCR `["en"]` | đọc ký tự | `pi_gate.py`, `server_alpr.py` |
+| best.pt | phát hiện biển số (lớp tên chứa "long" = biển 1 dòng) | `server_alpr.py` (`MODEL_PATH`); `pi_gate.py` LocalALPR (`--model`, chỉ khi local/auto) |
+| EasyOCR `["en"]` | đọc ký tự | `server_alpr.py`; `pi_gate.py` LocalALPR (torch/easyocr chỉ import khi nạp LocalALPR) |
 | pi/best_car.pt | phát hiện xe trên ảnh top-down | `parking_hybrid.py` `load_detector` (`--model`) |
 | slot_model.pt, yolov8n.pt | thử nghiệm | `test_laptop.py`, `test_yolo_nano.py` |
 
 Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-95 0.901.
 
 ## Kết nối giữa các khối
-- **pi_gate.py** (Pi, cổng `DASHBOARD_PORT`=8000) tự nhận diện biển số trên Pi; luồng nền gọi
-  `GET SLOTS_URL` (http://127.0.0.1:5001/slots) mỗi 1 s để lấy trạng thái ô.
+- **pi_gate.py** (Pi, cổng `DASHBOARD_PORT`=8000). Nhận diện biển số qua `PlateReader` theo `--alpr` (mặc định `ALPR_MODE`):
+  `server` = POST ảnh (JPEG q92, thu nhỏ theo `SEND_MAX_WIDTH`) tới `SERVER_URL`, lỗi kết nối -> từ chối;
+  `local` = `LocalALPR` trên Pi; `auto` = server, lỗi kết nối -> LocalALPR trong `ALPR_RETRY_SERVER` s
+  (laptop có lại /health thì quay về server ngay). `ALPR_PRELOAD` quyết định lúc nạp nền LocalALPR ở chế độ auto.
+  Luồng nền: `GET SLOTS_URL` (http://127.0.0.1:5001/slots) mỗi 1 s; `GET <SERVER_URL host>/health` mỗi `SERVER_HEALTH_EVERY` s.
   - `GET /` dashboard; `GET /api/state` → `{mode, count_inside, total, free, snap_in_v, snap_out_v,
-    plate_in, plate_out, info:{time_in, time_out, duration, fee, status_msg, status_ok}, gate:{in,out}, slots:{A1:{occupied, plate}}}`
+    plate_in, plate_out, info:{time_in, time_out, duration, fee, status_msg, status_ok}, gate:{in,out}, slots:{A1:{occupied, plate}},
+    alpr_mode, alpr_source, server_online, alpr_loading, plate_in_source, plate_out_source}`
   - `GET /snap/<in|out>` (JPEG), `GET /video_feed/<in|out>` (MJPEG)
   - `POST /api/mode/<auto|manual>`, `POST /api/trigger/<in|out>`
-  - SQLite `parking.db`, bảng `sessions(id, plate, t_in, t_out, fee)`; log `eval_alpr_log.csv`, ảnh `debug/`.
+  - SQLite `parking.db`, bảng `sessions(id, plate, t_in, t_out, fee)`; ảnh vừa gửi server: `<tmp>/last_sent_<cổng>.jpg`.
+  - `eval_alpr_log.csv` (cả 2 nguồn) + ảnh `debug/` (`_crop`, `_full`, `_miss`): Thời gian, Ảnh toàn cảnh, Ảnh cắt biển, Pred
+    (biển | NONE | UNREADABLE | SERVER_ERROR), True (điền tay), OCR_Conf, YOLO_Conf, Đáng tin, Thời gian (ms) tổng, Nguồn,
+    Thời gian nhận diện (ms), Ghi chú. Tiêu đề cũ khác -> tự đổi tên thành `eval_alpr_log_cu.csv`.
 - **parking_slots.py / parking_hybrid.py** (Pi, cổng 5001, chỉ khi `--serve`):
   - `GET /slots` → `{mode:"roi-only"|"hybrid", slots:{A1:{occupied, pending, ratio}}, free, total, [yolo_calls], ts}`
   - `GET /` web hiệu chỉnh; `GET /slots_geometry` → `{board:[W,H], slots:{A1:[x1,y1,x2,y2] cm}}`
@@ -54,17 +62,18 @@ Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-9
   - File: `calib.json` `{corners}`, `reference.png` (ảnh nền), `slots.json` `{board, slots}`.
 - **server_alpr.py** (laptop, cổng 5000): `POST /recognize[?debug=1]` (multipart trường `image`) →
   `{success, plate, plate_display, ocr_confidence, variant, agree, reliable, plate_shape, detect_confidence, bbox, time_ms}`;
-  `GET /health`, `GET /` trang thử. `pi_config.SERVER_URL` hiện không còn được pi_gate.py dùng.
+  `GET /health` → `{status, gpu}`, `GET /` trang thử. Tường lửa Windows phải cho Python nhận kết nối từ 192.168.137.0/24.
 
 ## Cách chạy
 ```
 # Trên Pi (thư mục smart_parking/pi)
 python parking_hybrid.py calibrate --source 0          # bãi trống, bấm 4 góc, s = lưu
 python parking_hybrid.py slots --source 0 --board 50x46 # chọn 6 ô (2 góc/ô)
-python parking_hybrid.py monitor --source 0 --serve [--no-gui] [--model best_car.pt] [--keep car] [--port 5001]
-python parking_slots.py monitor --source 0 --serve [--no-gui]   # chỉ ROI, không YOLO
-GPIOZERO_PIN_FACTORY=lgpio python pi_gate.py [--model best.pt]
-python pi_gate.py --sim                                   # giả lập: gõ "in anh.jpg" / "out anh.jpg"
+python parking_hybrid.py monitor --source 4 --serve [--no-gui] [--model best_car.pt] [--keep car] [--port 5001]
+       [--imgsz 416] [--conf 0.85] [--cover 0.35] [--iou 0.15]   # camera nhìn từ trên xuống (hiện là /dev/video4)
+python parking_slots.py monitor --source 4 --serve [--no-gui]   # chỉ ROI, không YOLO
+GPIOZERO_PIN_FACTORY=lgpio python pi_gate.py [--alpr server|local|auto] [--server URL] [--model best.pt]
+python pi_gate.py --sim [--alpr ...] [--server http://127.0.0.1:5000/recognize]   # giả lập: gõ "in anh.jpg" / "out anh.jpg"
 # Trên laptop (smart_parking)
 python server_alpr.py      # env: MODEL_PATH, DET_CONF, PLATE_CLASS, DEBUG_DIR, EXTRA_PASSES
 python pi_client_test.py anh.jpg
@@ -72,15 +81,17 @@ python pi_client_test.py anh.jpg
 `--source`: số camera, file video, URL hoặc ảnh tĩnh. Phím OpenCV: r = chụp lại nền, q = thoát.
 
 ## Tham số / ngưỡng quan trọng
+- `pi/pi_config.py` (ALPR): `SERVER_URL`=http://192.168.137.1:5000/recognize, `ALPR_MODE`="server", `SERVER_TIMEOUT`=3,
+  `SEND_MAX_WIDTH`=1280, `ALPR_RETRY_SERVER`=30, `ALPR_PRELOAD`="on_offline" (|"startup"|"lazy"), `SERVER_HEALTH_EVERY`=5.
 - `pi/pi_config.py`: `PIN_IR_IN`=22, `PIN_IR_OUT`=23, `PIN_SERVO_IN`=12, `PIN_SERVO_OUT`=13, `IR_ACTIVE_LOW`,
   `SERVO_CLOSED_ANGLE`=0, `SERVO_OPEN_ANGLE`=90, `CAMERA_BACKEND`, `CAMERA_INDEX`={in:0,out:2}, `CAMERA_SIZE`=1280x720,
   `PLATE_ROI`, `REGISTERED`=[], `TOTAL_SLOTS`=6, `FEE_PER_MINUTE`=500, `FREE_MINUTES`=0, `DB_FILE`,
   `DEBOUNCE_SECONDS`=0.4, `MAX_ATTEMPTS`=3, `RETRY_DELAY`=0.5, `BARRIER_OPEN_SECONDS`=6, `CLOSE_DELAY`=1,
   `CLEAR_STABLE`=0.5, `DENY_CLEAR_TIMEOUT`=15, `COOLDOWN`=2.
-- `pi/pi_gate.py`: `det_conf`=0.4 (`cfg.ALPR_DET_CONF` nếu có), padding 0.12, crop phóng tới cao 140 px,
+- `pi/pi_gate.py` LocalALPR: `det_conf`=0.4 (`cfg.ALPR_DET_CONF` nếu có), padding 0.12, crop phóng tới cao 140 px,
   2 phiên bản ảnh (clahe, sharp), thoát sớm khi hợp lệ và conf ≥ 0.80, `reliable` = hợp lệ và (agree ≥ 2 hoặc conf ≥ 0.70),
   `resolve(max_dist=1)`, regex `VN_PLATE`.
-- `pi/parking_slots.py`: `SCALE`=10 px/cm, `BOARD_W, BOARD_H`=50x46 cm, `SLOTS` (cm), `MARGIN`=0.8, `DIFF_T`=35,
+- `pi/parking_slots.py`: `CAM_FOURCC`="MJPG", `CAM_SIZE`=640x480, `SCALE`=10 px/cm, `BOARD_W, BOARD_H`=50x46 cm, `SLOTS` (cm), `MARGIN`=0.8, `DIFF_T`=35,
   `OCC_ON`=0.25, `OCC_OFF`=0.10, `CONFIRM`=6, `ALPHA`=0.02.
 - `pi/parking_hybrid.py`: `ROI_CONFIRM`=3, `YOLO_CONFIRM`=2, `YOLO_INTERVAL`=0.6, `BLOCK_SECONDS`=2.5,
   `AUDIT_EVERY`=30, `YOLO_CONF`=0.85, `YOLO_IMGSZ`=416, `COVER_T`=0.35, `IOU_T`=0.15.
