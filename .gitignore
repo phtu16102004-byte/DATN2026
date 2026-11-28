@@ -1,0 +1,26 @@
+# --- Moi truong Python ---
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# --- Du lieu / anh / ket qua chay ---
+cho_trong/
+dataset/
+debug/
+videos/
+results/
+frames_test/
+plates_test/
+system_test/
+
+# --- File nhay cam / sinh ra khi chay (bien so, gio vao ra, phi) ---
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+eval_alpr_log.csv
+
+# --- File lon hon 50 MB: khong co (ngoai venv) tai thoi diem tao ---
+# Mo hinh .pt (~6 MB) duoc GIU LAI, khong bo qua.
