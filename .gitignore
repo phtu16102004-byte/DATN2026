@@ -18,6 +18,8 @@ frames_test/
 !/plates_test/README.md
 /system_test/*
 !/system_test/README.md
+!/system_test/1F_ket_qua.md
+!/system_test/anh_1F/
 
 # --- File nhay cam / sinh ra khi chay (bien so, gio vao ra, phi) ---
 .env
