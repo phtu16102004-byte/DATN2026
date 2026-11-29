@@ -151,6 +151,25 @@ def events_and_delay(truth_ch, pred, times, grace, max_delay, t_end):
     return delays, missed, fa_up, fa_down
 
 
+def wrong_runs(tr, pr, valid, dt):
+    """Đoạn sai: mỗi đoạn liên tục dự đoán khác truth (trong các khung được tính) = 1 đoạn.
+    Trả về (số đoạn FP, số đoạn FN, thời lượng FP giây, thời lượng FN giây)."""
+    out = {"fp": [0, 0], "fn": [0, 0]}
+    cur, length = None, 0
+    for k in range(len(tr) + 1):
+        kind = None
+        if k < len(tr) and valid[k] and pr[k] != tr[k]:
+            kind = "fp" if pr[k] == 1 else "fn"
+        if kind != cur:
+            if cur:
+                out[cur][0] += 1
+                out[cur][1] += length
+            cur, length = kind, 0
+        if kind:
+            length += 1
+    return out["fp"][0], out["fn"][0], out["fp"][1] * dt, out["fn"][1] * dt
+
+
 def analyse(name, r, truth, times, grace, max_delay, conf_thr):
     """Trả về danh sách dòng summary cho một cấu hình (2 bản a/b × tổng + 6 ô)."""
     n = r["n"]
@@ -168,11 +187,17 @@ def analyse(name, r, truth, times, grace, max_delay, conf_thr):
         per[s] = {"tr": tr, "pr": pr, "mask_b": mask_b, "delays": delays, "missed": missed,
                   "fa_up": fa_up, "fa_down": fa_down, "n_ch": len(tch), "conf_occ": occ_c}
 
+    dt = float(t[1] - t[0]) if n > 1 else 0.0
+
     def block(scope, slots):
         tp = fp = fn = tn = 0
+        d_fp = d_fn = 0
+        s_fp = s_fn = 0.0
         for s in slots:
             p = per[s]
             m = p["mask_b"] if scope == "b" else np.ones(n, bool)
+            a_, b_, c_, d_ = wrong_runs(p["tr"], p["pr"], m, dt)   # khung bị loại (±grace) cắt đôi đoạn sai
+            d_fp += a_; d_fn += b_; s_fp += c_; s_fn += d_
             tr, pr = p["tr"][m], p["pr"][m]
             tp += int(((pr == 1) & (tr == 1)).sum()); fp += int(((pr == 1) & (tr == 0)).sum())
             fn += int(((pr == 0) & (tr == 1)).sum()); tn += int(((pr == 0) & (tr == 0)).sum())
@@ -185,8 +210,11 @@ def analyse(name, r, truth, times, grace, max_delay, conf_thr):
                 "bo_sot": sum(per[s]["missed"] for s in slots),
                 "tre_tb_s": float(np.mean(delays)) if delays else np.nan,
                 "tre_max_s": float(np.max(delays)) if delays else np.nan,
-                "bao_nham_trong_sang_xe": sum(per[s]["fa_up"] for s in slots),
-                "bao_nham_xe_sang_trong": sum(per[s]["fa_down"] for s in slots),
+                # số LẦN ĐỔI trạng thái dự đoán không ứng với lần đổi truth nào trong ±grace
+                "lan_doi_nham_trong_sang_xe": sum(per[s]["fa_up"] for s in slots),
+                "lan_doi_nham_xe_sang_trong": sum(per[s]["fa_down"] for s in slots),
+                # số ĐOẠN liên tục dự đoán sai và tổng thời lượng sai (giây)
+                "doan_sai_FP": d_fp, "doan_sai_FN": d_fn, "tg_sai_FP_s": s_fp, "tg_sai_FN_s": s_fn,
                 "conf_tb": float(cv.mean()) if cv.size else np.nan,
                 "conf_min": float(cv.min()) if cv.size else np.nan,
                 "conf_max": float(cv.max()) if cv.size else np.nan,
@@ -210,7 +238,8 @@ def analyse(name, r, truth, times, grace, max_delay, conf_thr):
 # ---------- Xuất file ----------
 COLS = ["video", "may", "kien_truc", "thoi_diem", "config", "ban", "o", "TP", "FP", "FN", "TN",
         "Accuracy", "Precision", "Recall", "F1", "truth_doi", "bat_kip", "bo_sot", "tre_tb_s", "tre_max_s",
-        "bao_nham_trong_sang_xe", "bao_nham_xe_sang_trong", "conf_tb", "conf_min", "conf_max",
+        "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong",
+        "doan_sai_FP", "doan_sai_FN", "tg_sai_FP_s", "tg_sai_FN_s", "conf_tb", "conf_min", "conf_max",
         "conf_duoi_nguong", "conf_khong_co", "khung_co_xe", "so_khung", "ms_khung_tb", "fps_tuong_duong",
         "yolo_goi", "yolo_ms_tb", "yolo_ms_p95", "grace_s", "max_delay_s"]
 
@@ -324,6 +353,9 @@ def main():
     ap.add_argument("--configs", default="roi,yolo@416,yolo@640,hybrid@416,hybrid@640")
     ap.add_argument("--out", default="results/")
     ap.add_argument("--ref", default=None, help="anh nen (mac dinh: khung dau cua video, da bien doi phoi canh)")
+    ap.add_argument("--ref-empty", default=None,
+                    help="anh nen bai trong (da bien doi phoi canh) cho cac cau hinh co hau to _ref, vd roi_ref")
+    ap.add_argument("--max-frames", type=int, default=0, help="chi danh gia N khung dau (0 = ca video)")
     ap.add_argument("--grace", type=float, default=2.0)
     ap.add_argument("--max-delay", type=float, default=15.0)
     ap.add_argument("--conf", type=float, default=ph.YOLO_CONF, help="nguong tin cay YOLO (mac dinh YOLO_CONF)")
@@ -337,15 +369,18 @@ def main():
     cap.release()
     if not ok:
         raise SystemExit("Video rong")
-    if a.ref:
+    if a.max_frames:
+        n_frames = min(n_frames, a.max_frames)
+
+    def read_ref(path):
         import cv2
-        ref = cv2.imread(a.ref)
-        if ref is None:
-            raise SystemExit(f"Khong doc duoc anh nen {a.ref}")
-        if ref.shape[:2] != (size[1], size[0]):
-            ref = cv2.resize(ref, size)
-    else:
-        ref = C.warp(first, hm, size)
+        img = cv2.imread(path)
+        if img is None:
+            raise SystemExit(f"Khong doc duoc anh nen {path}")
+        return cv2.resize(img, size) if img.shape[:2] != (size[1], size[0]) else img
+
+    ref = read_ref(a.ref) if a.ref else C.warp(first, hm, size)
+    ref_empty = read_ref(a.ref_empty) if a.ref_empty else None
     times = np.arange(n_frames) / fps
     ev = C.load_truth(a.truth)
     truth = {s: np.array([C.value_at(ev[s], t) for t in times], np.int8) for s in S}
@@ -353,12 +388,15 @@ def main():
     configs = []
     for c in a.configs.split(","):
         c = c.strip()
-        kind, _, sz = c.partition("@")
+        base, alt = (c[:-4], True) if c.endswith("_ref") else (c, False)   # hậu tố _ref: dùng --ref-empty
+        kind, _, sz = base.partition("@")
         if kind not in ("roi", "yolo", "hybrid"):
             raise SystemExit(f"Cau hinh khong hop le: {c}")
-        configs.append((c, kind, int(sz) if sz else ph.YOLO_IMGSZ))
+        if alt and ref_empty is None:
+            raise SystemExit(f"Cau hinh {c} can --ref-empty")
+        configs.append((c, kind, int(sz) if sz else ph.YOLO_IMGSZ, ref_empty if alt else ref))
     model = None
-    if any(k != "roi" for _, k, _ in configs):
+    if any(k != "roi" for _, k, _, _ in configs):
         if not a.model:
             raise SystemExit("Can --model cho cau hinh yolo/hybrid")
         from ultralytics import YOLO
@@ -373,15 +411,15 @@ def main():
     results, rows = {}, []
     meta = {"video": vname, "may": platform.node(), "kien_truc": platform.machine(), "thoi_diem": stamp,
             "grace_s": a.grace, "max_delay_s": a.max_delay}
-    for name, kind, sz in configs:
+    for name, kind, sz, ref_c in configs:
         t0 = time.time()
-        r = run_config(kind, sz, a.video, hm, size, ref, model, n_frames, fps)
+        r = run_config(kind, sz, a.video, hm, size, ref_c, model, n_frames, fps)
         results[name] = r
         rr, _ = analyse(name, r, truth, times, a.grace, a.max_delay, a.conf)
         rows += [{**meta, **x} for x in rr]
         tb = rr[0]
         print(f"[EVAL] {name:11s} xong sau {time.time() - t0:6.1f}s | (b) Acc {tb['Accuracy']:.3f} "
-              f"F1 {tb['F1']:.3f} | bao nham {tb['bao_nham_trong_sang_xe']}+{tb['bao_nham_xe_sang_trong']} "
+              f"F1 {tb['F1']:.3f} | doi nham {tb['lan_doi_nham_trong_sang_xe']}+{tb['lan_doi_nham_xe_sang_trong']} | doan sai FP {tb['doan_sai_FP']} FN {tb['doan_sai_FN']} "
               f"| bo sot {tb['bo_sot']}/{tb['truth_doi']} | {tb['fps_tuong_duong']:.1f} FPS | YOLO x{tb['yolo_goi']}")
 
     # frames.csv

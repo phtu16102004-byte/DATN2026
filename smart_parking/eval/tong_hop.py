@@ -15,13 +15,25 @@ from datetime import datetime
 import numpy as np
 
 ACC_COLS = ["TP", "FP", "FN", "TN", "truth_doi", "bat_kip", "bo_sot", "tre_tb_s", "tre_max_s",
-            "bao_nham_trong_sang_xe", "bao_nham_xe_sang_trong", "conf_tb", "conf_min", "conf_max",
+            "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong",
+            "doan_sai_FP", "doan_sai_FN", "tg_sai_FP_s", "tg_sai_FN_s", "conf_tb", "conf_min", "conf_max",
             "conf_duoi_nguong", "conf_khong_co", "khung_co_xe"]
 SPEED_COLS = ["so_khung", "ms_khung_tb", "fps_tuong_duong", "yolo_goi", "yolo_ms_tb", "yolo_ms_p95"]
 OUT_COLS = ["config", "so_video", "Accuracy", "Precision", "Recall", "F1", "conf_tb", "conf_min", "conf_max",
-            "conf_duoi_nguong", "bao_nham_trong_sang_xe", "bao_nham_xe_sang_trong", "bao_nham_tong",
+            "conf_duoi_nguong", "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong", "lan_doi_nham_tong",
+            "doan_sai_FP", "doan_sai_FN", "doan_sai_tong", "tg_sai_FP_s", "tg_sai_FN_s",
             "truth_doi", "bat_kip", "bo_sot", "tre_tb_s", "tre_max_s", "ms_khung_tb", "fps_tuong_duong",
             "yolo_goi", "yolo_ms_tb", "yolo_ms_p95_max", "nguon_do_chinh_xac", "nguon_toc_do"]
+
+
+# tên cột cũ (trước khi đổi) -> tên mới
+OLD_NAMES = {"lan_doi_nham_trong_sang_xe": "bao_nham_trong_sang_xe",
+             "lan_doi_nham_xe_sang_trong": "bao_nham_xe_sang_trong"}
+
+
+def col(r, c):
+    """Đọc cột c của một dòng summary; summary cũ dùng tên cột cũ; thiếu cột -> rỗng."""
+    return r.get(c, r.get(OLD_NAMES.get(c, ""), ""))
 
 
 def num(v):
@@ -73,8 +85,8 @@ def combine(rows):
     per = {}
     for key, rs in by.items():
         acc, spd = pick(rs, prefer_pi=False), pick(rs, prefer_pi=True)
-        d = {c: num(acc[c]) for c in ACC_COLS}
-        d.update({c: num(spd[c]) for c in SPEED_COLS})
+        d = {c: num(col(acc, c)) for c in ACC_COLS}
+        d.update({c: num(col(spd, c)) for c in SPEED_COLS})
         d["nguon_do_chinh_xac"] = f"{acc['may']} ({acc['kien_truc']})"
         d["nguon_toc_do"] = f"{spd['may']} ({spd['kien_truc']})"
         per[key] = d
@@ -84,7 +96,8 @@ def combine(rows):
 def summarize(items, label):
     """Gộp nhiều (video) của cùng cấu hình: cộng TP/FP/FN/TN rồi tính lại; trung bình có trọng số cho phần còn lại."""
     s = {c: sum(d[c] for d in items) for c in ("TP", "FP", "FN", "TN", "truth_doi", "bat_kip", "bo_sot",
-                                                 "bao_nham_trong_sang_xe", "bao_nham_xe_sang_trong",
+                                                 "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong",
+                                                 "doan_sai_FP", "doan_sai_FN", "tg_sai_FP_s", "tg_sai_FN_s",
                                                  "conf_duoi_nguong", "yolo_goi", "so_khung")}
     acc, pre, rec, f1 = prf(s["TP"], s["FP"], s["FN"], s["TN"])
     nconf = [d["khung_co_xe"] - d["conf_khong_co"] for d in items]
@@ -93,8 +106,12 @@ def summarize(items, label):
            "conf_min": min((d["conf_min"] for d in items if not math.isnan(d["conf_min"])), default=math.nan),
            "conf_max": max((d["conf_max"] for d in items if not math.isnan(d["conf_max"])), default=math.nan),
            "conf_duoi_nguong": s["conf_duoi_nguong"],
-           "bao_nham_trong_sang_xe": s["bao_nham_trong_sang_xe"], "bao_nham_xe_sang_trong": s["bao_nham_xe_sang_trong"],
-           "bao_nham_tong": s["bao_nham_trong_sang_xe"] + s["bao_nham_xe_sang_trong"],
+           "lan_doi_nham_trong_sang_xe": s["lan_doi_nham_trong_sang_xe"],
+           "lan_doi_nham_xe_sang_trong": s["lan_doi_nham_xe_sang_trong"],
+           "lan_doi_nham_tong": s["lan_doi_nham_trong_sang_xe"] + s["lan_doi_nham_xe_sang_trong"],
+           "doan_sai_FP": s["doan_sai_FP"], "doan_sai_FN": s["doan_sai_FN"],
+           "doan_sai_tong": s["doan_sai_FP"] + s["doan_sai_FN"],
+           "tg_sai_FP_s": s["tg_sai_FP_s"], "tg_sai_FN_s": s["tg_sai_FN_s"],
            "truth_doi": s["truth_doi"], "bat_kip": s["bat_kip"], "bo_sot": s["bo_sot"],
            "tre_tb_s": wmean([d["tre_tb_s"] for d in items], [d["bat_kip"] for d in items]),
            "tre_max_s": max((d["tre_max_s"] for d in items if not math.isnan(d["tre_max_s"])), default=math.nan),
