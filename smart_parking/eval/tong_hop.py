@@ -1,9 +1,10 @@
 """
 tong_hop.py - Gộp summary.csv của nhiều video (chỉ video tên S*, bỏ T*) thành bảng tổng và bảng theo từng kịch bản.
   - Dùng bản (b) (bỏ ±grace quanh lúc truth đổi), dòng TONG của mỗi cấu hình.
-  - Độ chính xác lấy từ lần chạy trên laptop (nếu có, không thì Pi); tốc độ LUÔN ưu tiên lần chạy trên Pi (aarch64).
-    Cùng loại máy có nhiều lần chạy -> lấy lần mới nhất.
-Chạy: python tong_hop.py results/
+  - Độ chính xác lấy theo --accuracy-from: laptop (mặc định; nếu không có thì Pi) hoặc pi (lần chạy trên Pi nếu đủ
+    số khung như lần chạy dài nhất, vd yolo chỉ chạy --max-frames trên Pi thì vẫn lấy laptop);
+    tốc độ LUÔN ưu tiên lần chạy trên Pi (aarch64). Cùng loại máy có nhiều lần chạy -> lấy lần mới nhất.
+Chạy: python tong_hop.py results/ [--accuracy-from pi|laptop]
 """
 import argparse
 import csv
@@ -78,14 +79,24 @@ def load(results_dir):
     return rows
 
 
-def combine(rows):
+def pick_acc(rs, acc_from):
+    """Chọn lần chạy lấy độ chính xác. acc_from="pi": lần chạy Pi mới nhất có đủ số khung (không phải --max-frames)."""
+    if acc_from == "pi":
+        n_full = max((num(col(r, "so_khung")) for r in rs if not math.isnan(num(col(r, "so_khung")))), default=math.nan)
+        full = [r for r in rs if is_pi(r) and (math.isnan(n_full) or num(col(r, "so_khung")) >= n_full)]
+        if full:
+            return max(full, key=lambda r: r["thoi_diem"])
+    return pick(rs, prefer_pi=False)
+
+
+def combine(rows, acc_from="laptop"):
     """Mỗi (video, cấu hình): một dòng độ chính xác + một dòng tốc độ."""
     by = {}
     for r in rows:
         by.setdefault((r["video"], r["config"]), []).append(r)
     per = {}
     for key, rs in by.items():
-        acc, spd = pick(rs, prefer_pi=False), pick(rs, prefer_pi=True)
+        acc, spd = pick_acc(rs, acc_from), pick(rs, prefer_pi=True)
         d = {c: num(col(acc, c)) for c in ACC_COLS}
         d.update({c: num(col(spd, c)) for c in SPEED_COLS})
         d.update({c: num(col(acc, c)) for c in EXTRA_COLS})
@@ -139,12 +150,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("results", nargs="?", default="results/")
     ap.add_argument("--no-plots", action="store_true")
+    ap.add_argument("--accuracy-from", choices=["laptop", "pi"], default="laptop",
+                    help="lay do chinh xac tu lan chay laptop hay Pi (Pi chi khi chay du khung)")
     a = ap.parse_args()
 
     rows = load(a.results)
     if not rows:
         raise SystemExit(f"Khong thay summary.csv cua video S* trong {a.results}")
-    per = combine(rows)
+    per = combine(rows, a.accuracy_from)
     configs = sorted({c for _, c in per}, key=lambda c: (c.split("@")[0] != "roi", c.split("@")[0], c))
     videos = sorted({v for v, _ in per})
     total = [summarize([per[(v, c)] for v in videos if (v, c) in per], c) for c in configs]
