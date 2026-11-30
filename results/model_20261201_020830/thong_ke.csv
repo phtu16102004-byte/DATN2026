@@ -1,0 +1,9 @@
+﻿chi_so,gia_tri
+so_anh,100
+so_khung_that,201
+imgsz_theo_nguong,416
+nguong_he_thong,0.85
+so_TP_conf>=0.25,197
+ti_le_TP_conf_0.85-0.9,0.7614213197969543
+ti_le_TP_conf_duoi_0.85,0.1065989847715736
+conf_TP_trung_vi,0.8765577077865601

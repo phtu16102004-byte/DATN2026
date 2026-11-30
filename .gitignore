@@ -14,6 +14,7 @@ frames_test/
 !/videos/README.md
 /results/*
 !/results/README.md
+!/results/model_20261201_020830/
 /plates_test/*
 !/plates_test/README.md
 /system_test/*
