@@ -196,6 +196,11 @@ class HybridMonitor:
                 self.ref[y1:y2, x1:x2] = self.cur_gray[y1:y2, x1:x2].astype(np.float32)
             self.dirty[n] = False
             print(f"[INIT] O {n}: xe da roi, cap nhat lai anh nen vung o")
+        if value and not self.dirty[n] and self.ratio[n] < OCC_ON:
+            # Chốt "có xe" (mọi nguồn) mà ảnh vẫn giống nền -> nền vùng ô đang chứa xe (vd nền bị chụp lại lúc xe
+            # còn đỗ khi ánh sáng đổi) -> đánh dấu nền chưa sạch để lúc xe rời đi (ảnh khác nền) được nhận ra
+            self.dirty[n] = True
+            print(f"[INIT] O {n}: chot xe nhung anh giong nen -> danh dau nen chua sach")
 
     def update(self, top, now=None):
         """now: thời điểm (giây) khi phát lại video để đánh giá; bỏ trống = đồng hồ thật."""
