@@ -1,0 +1,4 @@
+path: D:/DATN2026/DATN2026/smart_parking/eval/data_test
+test: test/images
+names:
+  0: car
