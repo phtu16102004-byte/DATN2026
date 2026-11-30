@@ -15,6 +15,7 @@ frames_test/
 /results/*
 !/results/README.md
 !/results/model_20261201_020830/
+!/results/nguong_conf_20261201_021246/
 /plates_test/*
 !/plates_test/README.md
 /system_test/*
