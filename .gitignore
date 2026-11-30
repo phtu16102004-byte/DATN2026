@@ -31,3 +31,6 @@ eval_alpr_log.csv
 
 # --- File lon hon 50 MB: khong co (ngoai venv) tai thoi diem tao ---
 # Mo hinh .pt (~6 MB) duoc GIU LAI, khong bo qua.
+
+# Cache nhan do ultralytics tu tao khi val/train
+*.cache

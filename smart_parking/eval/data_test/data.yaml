@@ -1,4 +1,6 @@
-path: D:/DATN2026/DATN2026/smart_parking/eval/data_test
+# Tập kiểm tra độc lập (chỉ dùng split="test"). ultralytics bắt buộc có train/val nên trỏ tạm về chính tập test.
+train: test/images
+val: test/images
 test: test/images
 names:
   0: car

@@ -84,9 +84,11 @@ def save(img_path, boxes, w, h, img_dir, lbl_dir):
 
 
 def write_yaml(base):
+    # không ghi "path:" -> ultralytics tự dùng thư mục chứa data.yaml (chép repo sang máy khác vẫn chạy)
+    # ultralytics bắt buộc có train/val -> trỏ tạm về chính tập test (tập này chỉ dùng với split="test")
     with open(os.path.join(base, "data.yaml"), "w", encoding="utf-8") as f:
-        f.write(f"path: {base.replace(os.sep, '/')}\n")
-        f.write("test: test/images\n")
+        f.write("# Tập kiểm tra độc lập (chỉ dùng split=\"test\"). ultralytics bắt buộc có train/val nên trỏ tạm về chính tập test.\n")
+        f.write("train: test/images\nval: test/images\ntest: test/images\n")
         f.write(f"names:\n  {CLASS_ID}: {CLASS_NAME}\n")
 
 
