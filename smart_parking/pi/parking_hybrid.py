@@ -28,6 +28,9 @@ YOLO_IMGSZ = 416           # kích thước ảnh đưa vào YOLO
 COVER_T = 0.35             # tỉ lệ diện tích khung xe nằm trong ô
 IOU_T = 0.15               # IoU tối thiểu giữa khung xe và ô đỗ
 INIT_FRAMES = 3            # số khung đầu chạy YOLO để xác định trạng thái ban đầu (lấy đa số)
+AMBIG_SECONDS = 2.0        # ratio nằm trong (OCC_OFF, OCC_ON) liên tục chừng này giây -> ô "mập mờ"
+AMBIG_INTERVAL = 3.0       # giây, khoảng cách tối thiểu giữa 2 lần dùng YOLO kiểm tra ô mập mờ
+AMBIG_CONFIRM = 2          # YOLO khác trạng thái hiện tại chừng này lần liên tiếp thì đổi trạng thái ô mập mờ
 # Các giá trị YOLO_CONF, YOLO_IMGSZ, COVER_T, IOU_T có thể đổi bằng tham số --conf, --imgsz, --cover, --iou
 
 PENDING_COLOR = (0, 200, 255)
@@ -86,8 +89,9 @@ def slots_from_boxes(boxes, cover_t=None, iou_t=None):
 
 # ---------- Bộ theo dõi kết hợp ----------
 class HybridMonitor:
-    def __init__(self, ref_bgr, detector=None, keep=None, now=None):
-        """now: thời điểm (giây) dùng cho đánh giá bằng cách phát lại video; bỏ trống = đồng hồ thật."""
+    def __init__(self, ref_bgr, detector=None, keep=None, now=None, ambig=True):
+        """now: thời điểm (giây) dùng cho đánh giá bằng cách phát lại video; bỏ trống = đồng hồ thật.
+        ambig: bật kiểm tra ô "mập mờ" bằng YOLO (chạy thật mặc định bật; eval_slots tắt để so sánh)."""
         now = time.time() if now is None else now
         self.ref = to_gray(ref_bgr).astype(np.float32)
         self.det = detector
@@ -111,6 +115,12 @@ class HybridMonitor:
         self.init_left = INIT_FRAMES if detector is not None else 0
         self.init_votes = {n: 0 for n in SLOTS}
         self.init_ratio = {n: 0.0 for n in SLOTS}
+        # Ô "mập mờ": ratio kẹt giữa OCC_OFF và OCC_ON, hoặc nền chưa sạch -> hỏi YOLO định kỳ
+        self.ambig_on = ambig
+        self.mid_since = {n: None for n in SLOTS}   # lúc ratio bắt đầu nằm trong (OCC_OFF, OCC_ON)
+        self.ambig_bad = {n: 0 for n in SLOTS}      # số lần YOLO liên tiếp khác trạng thái hiện tại
+        self.last_ambig = -1e9
+        self.ambig_changes = 0                      # số lần đổi trạng thái do nguồn "ambig" (để đánh giá)
 
     def _init_step(self, top, cur_gray, now):
         """Một khung khởi tạo: chạy YOLO, cộng phiếu cho các ô có xe."""
@@ -138,6 +148,11 @@ class HybridMonitor:
         for n in SLOTS:
             r = diff_ratio(self.ref, cur_gray, slot_rect(n))
             self.ratio[n] = r
+            if OCC_OFF < r < OCC_ON:                      # theo dõi thời gian ratio kẹt giữa 2 ngưỡng
+                if self.mid_since[n] is None:
+                    self.mid_since[n] = now
+            else:
+                self.mid_since[n] = None
             want = self.state[n]
             if self.dirty[n]:
                 # Nền vùng ô đang chứa xe: ảnh KHÁC nền nghĩa là xe đã rời đi
@@ -197,7 +212,12 @@ class HybridMonitor:
 
         pending = [n for n in SLOTS if self.suspect[n] is not None]
         audit_due = AUDIT_EVERY > 0 and self.det is not None and now - self.last_audit >= AUDIT_EVERY
-        if (pending or audit_due) and now - self.last_yolo >= YOLO_INTERVAL:
+        ambig = self._ambiguous(now)
+        for n in SLOTS:
+            if n not in ambig:
+                self.ambig_bad[n] = 0                 # hết mập mờ -> đếm lại từ đầu (yêu cầu "liên tiếp")
+        ambig_due = bool(ambig) and now - self.last_ambig >= AMBIG_INTERVAL
+        if (pending or audit_due or ambig_due) and now - self.last_yolo >= YOLO_INTERVAL:
             self.last_yolo = now
             if self.det is not None:
                 occ = self._yolo_occupancy(top)
@@ -215,6 +235,7 @@ class HybridMonitor:
                     self.roi_count[n] = 0
                     self.blocked[n] = now + BLOCK_SECONDS
 
+            done = set(pending)
             if audit_due:
                 self.last_audit = now
                 for n in SLOTS:
@@ -225,9 +246,44 @@ class HybridMonitor:
                         if self.audit_bad[n] >= 2:
                             self._commit(n, occ[n], "audit")
                             self.audit_bad[n] = 0
+                            done.add(n)
                     else:
                         self.audit_bad[n] = 0
+
+            if ambig_due:
+                # Ô mập mờ: dùng chung lượt YOLO này (gọi vì pending / audit / chính ô mập mờ)
+                self.last_ambig = now
+                for n in ambig:
+                    if n in done:
+                        continue
+                    if self.dirty[n] and not occ[n] and self.ratio[n] < OCC_OFF:
+                        # Nền chưa sạch: ratio thấp = ảnh vẫn giống nền CÓ XE -> ROI cho thấy xe còn đó.
+                        # Không tin YOLO báo trống khi ROI không thấy thay đổi (YOLO có thể sót khi ánh sáng đổi)
+                        self.ambig_bad[n] = 0
+                        continue
+                    if occ[n] != self.state[n]:
+                        self.ambig_bad[n] += 1
+                        if self.ambig_bad[n] >= AMBIG_CONFIRM:
+                            self._commit(n, occ[n], "ambig")
+                            self.ambig_changes += 1
+                            self.ambig_bad[n] = 0
+                    else:
+                        self.ambig_bad[n] = 0
         return self.snapshot()
+
+    def _ambiguous(self, now):
+        """Ô mập mờ: (a) ratio kẹt trong (OCC_OFF, OCC_ON) >= AMBIG_SECONDS, hoặc (b) nền chưa sạch.
+        Chỉ khi bật ambig và có YOLO; bỏ qua ô đang chờ xác nhận (pending)."""
+        if not self.ambig_on or self.det is None:
+            return []
+        out = []
+        for n in SLOTS:
+            if self.suspect[n] is not None:
+                continue
+            stuck = self.mid_since[n] is not None and now - self.mid_since[n] >= AMBIG_SECONDS
+            if stuck or self.dirty[n]:
+                out.append(n)
+        return out
 
     def snapshot(self):
         return {

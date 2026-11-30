@@ -10,8 +10,12 @@ smart_parking/
     pi_config.py          # cấu hình Pi: mạng, GPIO, camera, phí, thời gian
     pi_gate.py            # điều khiển cổng + nhận diện biển số (--alpr server|local|auto) + SQLite + dashboard :8000
     parking_slots.py      # phát hiện 6 ô bằng ROI/trừ nền (roi-only) + web hiệu chỉnh :5001
-    parking_hybrid.py     # ROI + YOLO (best_car.pt) xác nhận ô; import parking_slots
+    parking_hybrid.py     # ROI + YOLO (best_car.pt) xác nhận ô + kiểm tra ô mập mờ (ambig); import parking_slots
+    record_video.py       # quay video camera từ trên xuống (ảnh gốc) + chép kèm calib/slots/reference để đánh giá
     best_car.pt           # YOLO phát hiện xe mô hình (ảnh top-down)
+  eval/                   # đánh giá ô đỗ: label_truth.py (ghi nhãn bằng phím), eval_slots.py (phát lại video qua
+                          #   các cấu hình roi / yolo@N / hybrid@N / hybrid2@N, hậu tố _ref = nền --ref-empty),
+                          #   tong_hop.py (gộp S*, độ chính xác từ laptop, tốc độ từ Pi), common.py
   pi_tren_pi/             # bản code + calib.json/slots.json/reference.png đang chạy trên Pi (lưu ngày 29/11, chỉ để đối chiếu)
   server_alpr.py          # Flask server nhận diện biển số trên laptop :5000 (PHƯƠNG ÁN CHÍNH của pi_gate --alpr server)
   pi_client_test.py       # gửi 1 ảnh tới server_alpr để thử
@@ -25,6 +29,7 @@ cho_trong/                # công cụ thu ảnh/gán nhãn/train xe: capture.py
                           # raw/images: 303 ảnh; split_dataset.py hiện trùng nội dung autolabel.py
 ket_qua_train/content/runs/detect/runs/plate/   # kết quả train biển số (Colab): args.yaml, results.csv, weights/
 videos/ truth/ results/ plates_test/ system_test/   # thư mục đánh giá (xem README.md trong từng thư mục)
+                          # truth/truth_S1..S7.csv (start,end,A1..B3) được lưu trong git; video và kết quả thì không
 code/                     # rỗng
 ```
 Bị .gitignore: venv/, __pycache__/, cho_trong/, dataset/, debug/, nội dung videos/ results/ plates_test/ system_test/, *.db, eval_alpr_log.csv.
@@ -107,8 +112,11 @@ Camera theo CỔNG USB cố định (số /dev/videoN đổi sau khi khởi đ�
   `resolve(max_dist=1)`, regex `VN_PLATE`.
 - `pi/parking_slots.py`: `CAM_FOURCC`="MJPG", `CAM_SIZE`=640x480, `SCALE`=10 px/cm, `BOARD_W, BOARD_H`=50x46 cm, `SLOTS` (cm), `MARGIN`=0.8, `DIFF_T`=35,
   `OCC_ON`=0.25, `OCC_OFF`=0.10, `CONFIRM`=6, `ALPHA`=0.02.
-- `pi/parking_hybrid.py` (log `[SLOT] HH:MM:SS A1: trong -> xe (roi+yolo|roi|audit)` khi ô đổi trạng thái): `ROI_CONFIRM`=3, `YOLO_CONFIRM`=2, `YOLO_INTERVAL`=0.6, `BLOCK_SECONDS`=2.5,
-  `AUDIT_EVERY`=30, `YOLO_CONF`=0.85, `YOLO_IMGSZ`=416, `COVER_T`=0.35, `IOU_T`=0.15.
+- `pi/parking_hybrid.py` (log `[SLOT] HH:MM:SS A1: trong -> xe (roi+yolo|roi|audit|ambig)` khi ô đổi trạng thái): `ROI_CONFIRM`=3, `YOLO_CONFIRM`=2, `YOLO_INTERVAL`=0.6, `BLOCK_SECONDS`=2.5,
+  `AUDIT_EVERY`=30, `YOLO_CONF`=0.85, `YOLO_IMGSZ`=416, `COVER_T`=0.35, `IOU_T`=0.15,
+  `AMBIG_SECONDS`=2, `AMBIG_INTERVAL`=3, `AMBIG_CONFIRM`=2. Ô mập mờ = ratio kẹt trong (OCC_OFF, OCC_ON) ≥ 2 s
+  hoặc nền chưa sạch -> hỏi YOLO tối đa mỗi 3 s, khác trạng thái 2 lần liên tiếp thì đổi (nguồn ambig); ô nền chưa
+  sạch chỉ đổi sang trống khi ratio ≥ OCC_OFF. `HybridMonitor(..., ambig=True)` (chạy thật bật; eval hybrid@N tắt).
 - `server_alpr.py`: `DET_CONF`=0.4, `PAD_RATIO`=0.12, crop cao 160 px, 4 phiên bản ảnh, `EXTRA_PASSES`,
   `reliable` = hợp lệ và agree ≥ 2.
 

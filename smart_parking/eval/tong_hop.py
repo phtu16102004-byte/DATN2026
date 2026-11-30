@@ -19,11 +19,12 @@ ACC_COLS = ["TP", "FP", "FN", "TN", "truth_doi", "bat_kip", "bo_sot", "tre_tb_s"
             "doan_sai_FP", "doan_sai_FN", "tg_sai_FP_s", "tg_sai_FN_s", "conf_tb", "conf_min", "conf_max",
             "conf_duoi_nguong", "conf_khong_co", "khung_co_xe"]
 SPEED_COLS = ["so_khung", "ms_khung_tb", "fps_tuong_duong", "yolo_goi", "yolo_ms_tb", "yolo_ms_p95"]
+EXTRA_COLS = ["doi_do_ambig"]   # lấy theo lần chạy độ chính xác
 OUT_COLS = ["config", "so_video", "Accuracy", "Precision", "Recall", "F1", "conf_tb", "conf_min", "conf_max",
             "conf_duoi_nguong", "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong", "lan_doi_nham_tong",
             "doan_sai_FP", "doan_sai_FN", "doan_sai_tong", "tg_sai_FP_s", "tg_sai_FN_s",
             "truth_doi", "bat_kip", "bo_sot", "tre_tb_s", "tre_max_s", "ms_khung_tb", "fps_tuong_duong",
-            "yolo_goi", "yolo_ms_tb", "yolo_ms_p95_max", "nguon_do_chinh_xac", "nguon_toc_do"]
+            "yolo_goi", "yolo_ms_tb", "yolo_ms_p95_max", "doi_do_ambig", "nguon_do_chinh_xac", "nguon_toc_do"]
 
 
 # tên cột cũ (trước khi đổi) -> tên mới
@@ -87,6 +88,7 @@ def combine(rows):
         acc, spd = pick(rs, prefer_pi=False), pick(rs, prefer_pi=True)
         d = {c: num(col(acc, c)) for c in ACC_COLS}
         d.update({c: num(col(spd, c)) for c in SPEED_COLS})
+        d.update({c: num(col(acc, c)) for c in EXTRA_COLS})
         d["nguon_do_chinh_xac"] = f"{acc['may']} ({acc['kien_truc']})"
         d["nguon_toc_do"] = f"{spd['may']} ({spd['kien_truc']})"
         per[key] = d
@@ -120,6 +122,7 @@ def summarize(items, label):
            "yolo_ms_tb": wmean([d["yolo_ms_tb"] for d in items], [d["yolo_goi"] for d in items]),
            "yolo_ms_p95_max": max((d["yolo_ms_p95"] for d in items if not math.isnan(d["yolo_ms_p95"])),
                                   default=math.nan),
+           "doi_do_ambig": sum(0 if math.isnan(d["doi_do_ambig"]) else d["doi_do_ambig"] for d in items),
            "nguon_do_chinh_xac": "; ".join(sorted({d["nguon_do_chinh_xac"] for d in items})),
            "nguon_toc_do": "; ".join(sorted({d["nguon_toc_do"] for d in items}))}
     out["fps_tuong_duong"] = 1000.0 / out["ms_khung_tb"] if out["ms_khung_tb"] and not math.isnan(out["ms_khung_tb"]) else math.nan

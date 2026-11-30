@@ -1,6 +1,7 @@
 """
 eval_slots.py - Đánh giá phát hiện ô đỗ bằng cách phát lại video qua nhiều cấu hình (KHÔNG sửa logic phát hiện)
   Cấu hình: roi        = HybridMonitor không detector (chế độ roi-only của hệ thống)
+            hybrid2@N  = như hybrid@N nhưng BẬT kiểm tra ô mập mờ (ambig=True, mặc định khi chạy thật)
             yolo@N     = YOLO trên MỌI khung, trạng thái = slots_from_boxes (conf YOLO_CONF)
             hybrid@N   = HybridMonitor có detector, YOLO_IMGSZ = N (hệ thống thật)
   Thời gian mô phỏng now = chỉ số khung / fps. Lớp dương = ô CÓ XE.
@@ -63,11 +64,13 @@ def run_config(kind, imgsz, video, hm, size, ref, model, n_frames, fps):
     conf = {n: np.full(n_frames, np.nan) for n in S}
     ms = np.zeros(n_frames)
     det = None
-    if kind in ("yolo", "hybrid"):
+    if kind in ("yolo", "hybrid", "hybrid2"):
         det = TimedModel(model)
         ph.YOLO_IMGSZ = imgsz
         model.predict(np.zeros((size[1], size[0], 3), np.uint8), imgsz=imgsz, verbose=False)  # chạy khởi động
-    mon = ph.HybridMonitor(ref, det if kind == "hybrid" else None, None, now=0.0) if kind != "yolo" else None
+    # hybrid: tắt kiểm tra ô mập mờ (đúng hệ thống trước cải tiến); hybrid2: bật
+    mon = (ph.HybridMonitor(ref, det if kind in ("hybrid", "hybrid2") else None, None, now=0.0,
+                            ambig=(kind == "hybrid2")) if kind != "yolo" else None)
     sink = io.StringIO()
     for i in range(n_frames):
         ok, frame = cap.read()
@@ -89,7 +92,7 @@ def run_config(kind, imgsz, video, hm, size, ref, model, n_frames, fps):
             with contextlib.redirect_stdout(sink):          # bỏ các dòng [SLOT]/[INIT] khi phát lại
                 snap = mon.update(top, now=t)
             ms[i] = (time.perf_counter() - t0) * 1000
-            c = slot_conf(mon.boxes) if kind == "hybrid" else None
+            c = slot_conf(mon.boxes) if kind in ("hybrid", "hybrid2") else None
             for n in S:
                 pred[n][i] = snap["slots"][n]["occupied"]
                 pend[n][i] = snap["slots"][n]["pending"]
@@ -98,6 +101,7 @@ def run_config(kind, imgsz, video, hm, size, ref, model, n_frames, fps):
     cap.release()
     yolo_ms = np.array(det.times) if det else np.array([])
     return {"pred": pred, "pend": pend, "conf": conf, "ms": ms[:n_frames], "n": n_frames,
+            "doi_do_ambig": getattr(mon, "ambig_changes", 0) if mon is not None else 0,
             "yolo_calls": len(yolo_ms), "yolo_ms": yolo_ms}
 
 
@@ -228,7 +232,7 @@ def analyse(name, r, truth, times, grace, max_delay, conf_thr):
             if slot == "TONG":
                 row.update({"so_khung": n, "ms_khung_tb": float(r["ms"].mean()) if n else np.nan,
                             "fps_tuong_duong": 1000.0 / r["ms"].mean() if n and r["ms"].mean() > 0 else np.nan,
-                            "yolo_goi": r["yolo_calls"],
+                            "yolo_goi": r["yolo_calls"], "doi_do_ambig": r["doi_do_ambig"],
                             "yolo_ms_tb": float(r["yolo_ms"].mean()) if r["yolo_ms"].size else np.nan,
                             "yolo_ms_p95": float(np.percentile(r["yolo_ms"], 95)) if r["yolo_ms"].size else np.nan})
             rows.append(row)
@@ -241,7 +245,7 @@ COLS = ["video", "may", "kien_truc", "thoi_diem", "config", "ban", "o", "TP", "F
         "lan_doi_nham_trong_sang_xe", "lan_doi_nham_xe_sang_trong",
         "doan_sai_FP", "doan_sai_FN", "tg_sai_FP_s", "tg_sai_FN_s", "conf_tb", "conf_min", "conf_max",
         "conf_duoi_nguong", "conf_khong_co", "khung_co_xe", "so_khung", "ms_khung_tb", "fps_tuong_duong",
-        "yolo_goi", "yolo_ms_tb", "yolo_ms_p95", "grace_s", "max_delay_s"]
+        "yolo_goi", "yolo_ms_tb", "yolo_ms_p95", "doi_do_ambig", "grace_s", "max_delay_s"]
 
 
 def fmt(v):
@@ -390,7 +394,7 @@ def main():
         c = c.strip()
         base, alt = (c[:-4], True) if c.endswith("_ref") else (c, False)   # hậu tố _ref: dùng --ref-empty
         kind, _, sz = base.partition("@")
-        if kind not in ("roi", "yolo", "hybrid"):
+        if kind not in ("roi", "yolo", "hybrid", "hybrid2"):
             raise SystemExit(f"Cau hinh khong hop le: {c}")
         if alt and ref_empty is None:
             raise SystemExit(f"Cau hinh {c} can --ref-empty")
