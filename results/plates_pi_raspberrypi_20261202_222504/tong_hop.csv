@@ -1,0 +1,2 @@
+﻿engine,may,kien_truc,so_anh,so_bien_khac_nhau,ti_le_phat_hien,accuracy_toan_bien,do_chinh_xac_ky_tu,precision_reliable,recall_reliable,conf_tb,ms_tb,ms_p95,ms_max,ram_mb,ram_tien_trinh
+pi,raspberrypi,aarch64,31,6,1.0,0.967741935483871,0.9963636363636363,0.967741935483871,1.0,0.9419032258064517,4611.696774193548,8012.75,11061.9,768.83203125,script

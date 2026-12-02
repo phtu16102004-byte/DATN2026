@@ -1,0 +1,2 @@
+﻿engine,may,kien_truc,so_anh,so_bien_khac_nhau,ti_le_phat_hien,accuracy_toan_bien,do_chinh_xac_ky_tu,precision_reliable,recall_reliable,conf_tb,ms_tb,ms_p95,ms_max,ram_mb,ram_tien_trinh
+server,DESKTOP-R7GDRLA,AMD64,31,6,1.0,0.967741935483871,0.9927272727272727,1.0,0.9666666666666667,0.9789999999999999,663.9322580645161,779.1,806.5,1100.671875,server
