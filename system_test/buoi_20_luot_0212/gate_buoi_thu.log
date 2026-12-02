@@ -1,0 +1,113 @@
+--- khoi dong lai luc 20:51:07 (ban timing.csv) ---
+[ALPR] Bat dau nap nen LocalALPR du phong (khoi dong)
+[INFO] Che do ALPR: auto (nap du phong: startup) | Server: http://192.168.137.1:5000/recognize | Model local: best.pt
+/usr/lib/python3/dist-packages/gpiozero/output_devices.py:1509: PWMSoftwareFallback: To reduce servo jitter, use the pigpio pin factory.See https://gpiozero.readthedocs.io/en/stable/api_output.html#servo for more info
+  warnings.warn(PWMSoftwareFallback(
+[CAMERA USB 1.1] thực tế: 1280x720 @ 30fps, định dạng MJPG
+[CAMERA USB 1.4] thực tế: 1280x720 @ 30fps, định dạng MJPG
+[INFO] Giao dien moi san sang tai: http://localhost:8000 | Server ALPR: http://192.168.137.1:5000/recognize
+ * Serving Flask app 'pi_gate'
+ * Debug mode: off
+[ALPR] Server laptop DA KET NOI: http://192.168.137.1:5000/recognize
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:8000
+ * Running on http://<IP_PI>:8000
+[33mPress CTRL+C to quit[0m
+[ALPR LOCAL] Đang nạp YOLO: best.pt ...
+[ALPR LOCAL] Đang nạp EasyOCR (CPU)...
+Using CPU. Note: This module is much faster with a GPU.
+[ALPR LOCAL] Sẵn sàng nhận diện trực tiếp trên Raspberry Pi 4.
+[ALPR] Da nap LocalALPR du phong sau 22.2s
+[ALPR in] khung 1280x720 -> gửi 1280x720 (89 KB) | mã hóa 0.02s, server 1.20s | kết quả: 99H142121 (conf 0.993, ok=True, err=None)
+[XE VAO] 99H142121 lúc 21:50:45 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (78 KB) | mã hóa 0.01s, server 0.81s | kết quả: 99H142121 (conf 0.998, ok=True, err=None)
+[GATE] Bo qua kich hoat lap lai 99H142121 (vao)
+--- khoi dong lai luc 21:52:21 (chay lai luot 1) ---
+[ALPR] Bat dau nap nen LocalALPR du phong (khoi dong)
+[INFO] Che do ALPR: auto (nap du phong: startup) | Server: http://192.168.137.1:5000/recognize | Model local: best.pt
+/usr/lib/python3/dist-packages/gpiozero/output_devices.py:1509: PWMSoftwareFallback: To reduce servo jitter, use the pigpio pin factory.See https://gpiozero.readthedocs.io/en/stable/api_output.html#servo for more info
+  warnings.warn(PWMSoftwareFallback(
+[CAMERA USB 1.1] thực tế: 1280x720 @ 30fps, định dạng MJPG
+[CAMERA USB 1.4] thực tế: 1280x720 @ 30fps, định dạng MJPG
+[INFO] Giao dien moi san sang tai: http://localhost:8000 | Server ALPR: http://192.168.137.1:5000/recognize
+ * Serving Flask app 'pi_gate'
+ * Debug mode: off
+[ALPR] Server laptop DA KET NOI: http://192.168.137.1:5000/recognize
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:8000
+ * Running on http://<IP_PI>:8000
+[33mPress CTRL+C to quit[0m
+[ALPR LOCAL] Đang nạp YOLO: best.pt ...
+[ALPR LOCAL] Đang nạp EasyOCR (CPU)...
+Using CPU. Note: This module is much faster with a GPU.
+[ALPR LOCAL] Sẵn sàng nhận diện trực tiếp trên Raspberry Pi 4.
+[ALPR] Da nap LocalALPR du phong sau 20.6s
+[ALPR out] khung 1280x720 -> gửi 1280x720 (99 KB) | mã hóa 0.01s, server 1.16s | kết quả: 99H142121 (conf 0.88, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99H142121): Xe không có trong bãi
+[ALPR in] khung 1280x720 -> gửi 1280x720 (105 KB) | mã hóa 0.01s, server 1.19s | kết quả: 99H142121 (conf 0.996, ok=True, err=None)
+[XE VAO] 99H142121 lúc 21:53:52 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (88 KB) | mã hóa 0.02s, server 1.21s | kết quả: 99H143121 (conf 0.992, ok=True, err=None)
+[XE VAO] 99H143121 lúc 21:55:44 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (101 KB) | mã hóa 0.01s, server 1.13s | kết quả: 99AB64359 (conf 0.999, ok=True, err=None)
+[XE VAO] 99AB64359 lúc 21:56:41 - 02/12/2026
+[ALPR out] khung 1280x720 -> gửi 1280x720 (82 KB) | mã hóa 0.01s, server 0.93s | kết quả: 99H142121 (conf 0.996, ok=True, err=None)
+[XE RA] 99H142121 | Phí: 2.000 VNĐ
+[ALPR in] khung 1280x720 -> gửi 1280x720 (112 KB) | mã hóa 0.01s, server 1.08s | kết quả: 43A12345 (conf 0.994, ok=True, err=None)
+[XE VAO] 43A12345 lúc 21:58:19 - 02/12/2026
+[ALPR out] khung 1280x720 -> gửi 1280x720 (89 KB) | mã hóa 0.01s, server 1.07s | kết quả: 99H143121 (conf 0.932, ok=True, err=None)
+[XE RA] 99H143121 | Phí: 2.000 VNĐ
+[ALPR in] khung 1280x720 -> gửi 1280x720 (82 KB) | mã hóa 0.01s, server 1.17s | kết quả: 99H145219 (conf 0.813, ok=True, err=None)
+[XE VAO] 99H145219 lúc 21:59:33 - 02/12/2026
+[ALPR] Server laptop MAT KET NOI: http://192.168.137.1:5000/recognize
+  super().__init__(loader)
+[ALPR in] LOCAL 7.71s | kết quả: 15A67890 (conf 0.856, ok=True, err=None)
+[XE VAO] 15A67890 lúc 22:01:09 - 02/12/2026
+[ALPR out] LOCAL 6.26s | kết quả: 99AB64359 (conf 1.0, ok=True, err=None)
+[XE RA] 99AB64359 | Phí: 3.000 VNĐ
+[ALPR] Server laptop DA KET NOI: http://192.168.137.1:5000/recognize
+[ALPR out] khung 1280x720 -> gửi 1280x720 (92 KB) | mã hóa 0.01s, server 2.41s | kết quả: 43A12345 (conf 1.0, ok=True, err=None)
+[XE RA] 43A12345 | Phí: 2.500 VNĐ
+[ALPR in] khung 1280x720 -> gửi 1280x720 (114 KB) | mã hóa 0.02s, server 1.10s | kết quả: 99H142121 (conf 0.989, ok=True, err=None)
+[XE VAO] 99H142121 lúc 22:03:58 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (80 KB) | mã hóa 0.02s, server 0.94s | kết quả: 99H142121 (conf 1.0, ok=True, err=None)
+[GATE] Bo qua kich hoat lap lai 99H142121 (vao)
+[ALPR in] khung 1280x720 -> gửi 1280x720 (112 KB) | mã hóa 0.01s, server 1.20s | kết quả: 99H145219 (conf 0.91, ok=True, err=None)
+[TU CHOI VAO] Từ chối (99H145219): Xe đã trong bãi
+[ALPR in] khung 1280x720 -> gửi 1280x720 (102 KB) | mã hóa 0.01s, server 1.04s | kết quả: 99H145219 (conf 0.897, ok=True, err=None)
+[TU CHOI VAO] Từ chối (99H145219): Xe đã trong bãi
+[ALPR in] khung 1280x720 -> gửi 1280x720 (101 KB) | mã hóa 0.01s, server 1.00s | kết quả: 99H145219 (conf 0.8, ok=True, err=None)
+[TU CHOI VAO] Từ chối (99H145219): Xe đã trong bãi
+[ALPR out] khung 1280x720 -> gửi 1280x720 (102 KB) | mã hóa 0.01s, server 1.20s | kết quả: 99AB64359 (conf 0.997, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99AB64359): Xe không có trong bãi
+[ALPR out] khung 1280x720 -> gửi 1280x720 (97 KB) | mã hóa 0.01s, server 1.01s | kết quả: 99AB64359 (conf 0.994, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99AB64359): Xe không có trong bãi
+[ALPR out] khung 1280x720 -> gửi 1280x720 (97 KB) | mã hóa 0.01s, server 0.81s | kết quả: 99AB64359 (conf 0.99, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99AB64359): Xe không có trong bãi
+[ALPR out] khung 1280x720 -> gửi 1280x720 (97 KB) | mã hóa 0.01s, server 0.86s | kết quả: 99AB64359 (conf 0.995, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99AB64359): Xe không có trong bãi
+[ALPR out] khung 1280x720 -> gửi 1280x720 (97 KB) | mã hóa 0.01s, server 0.87s | kết quả: 99AB64359 (conf 0.998, ok=True, err=None)
+[TU CHOI RA] Cổng ra từ chối (99AB64359): Xe không có trong bãi
+[ALPR in] khung 1280x720 -> gửi 1280x720 (99 KB) | mã hóa 0.01s, server 0.10s | kết quả: None (conf None, ok=False, err=Không tìm thấy biển số)
+[ALPR in] khung 1280x720 -> gửi 1280x720 (96 KB) | mã hóa 0.01s, server 0.10s | kết quả: None (conf None, ok=False, err=Không tìm thấy biển số)
+[ALPR in] khung 1280x720 -> gửi 1280x720 (94 KB) | mã hóa 0.01s, server 0.11s | kết quả: None (conf None, ok=False, err=Không tìm thấy biển số)
+[TU CHOI VAO] Cổng vào từ chối (---): Không đọc được biển số
+[SLOTS] Mat ket noi http://127.0.0.1:5001/slots: ConnectionError: HTTPConnectionPool(host='127.0.0.1', port=5001): Max retries exceeded with url: /slots (Caused by NewCo
+[ALPR in] khung 1280x720 -> gửi 1280x720 (110 KB) | mã hóa 0.01s, server 0.88s | kết quả: 99H143121 (conf 0.992, ok=True, err=None)
+[XE VAO] 99H143121 lúc 22:10:43 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (104 KB) | mã hóa 0.01s, server 0.91s | kết quả: 99H143121 (conf 0.998, ok=True, err=None)
+[GATE] Bo qua kich hoat lap lai 99H143121 (vao)
+[ALPR out] khung 1280x720 -> gửi 1280x720 (104 KB) | mã hóa 0.02s, server 1.17s | kết quả: 15A67890 (conf 0.995, ok=True, err=None)
+[XE RA] 15A67890 | Phí: 5.500 VNĐ
+[SLOTS] Da ket noi lai
+[ALPR in] khung 1280x720 -> gửi 1280x720 (107 KB) | mã hóa 0.01s, server 1.25s | kết quả: 99AB64359 (conf 0.946, ok=True, err=None)
+[XE VAO] 99AB64359 lúc 22:13:39 - 02/12/2026
+[ALPR in] khung 1280x720 -> gửi 1280x720 (91 KB) | mã hóa 0.01s, server 1.18s | kết quả: 99AB64359 (conf 1.0, ok=True, err=None)
+[GATE] Bo qua kich hoat lap lai 99AB64359 (vao)
+[ALPR out] khung 1280x720 -> gửi 1280x720 (78 KB) | mã hóa 0.01s, server 0.99s | kết quả: 99H142121 (conf 0.985, ok=True, err=None)
+[XE RA] 99H142121 | Phí: 5.500 VNĐ
+[ALPR out] khung 1280x720 -> gửi 1280x720 (101 KB) | mã hóa 0.01s, server 1.22s | kết quả: 99H145219 (conf 0.956, ok=True, err=None)
+[XE RA] 99H145219 | Phí: 8.000 VNĐ
+[ALPR out] khung 1280x720 -> gửi 1280x720 (99 KB) | mã hóa 0.01s, server 1.15s | kết quả: 99H143121 (conf 0.993, ok=True, err=None)
+[XE RA] 99H143121 | Phí: 2.500 VNĐ

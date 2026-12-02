@@ -1,0 +1,21 @@
+luot,cong,xe,bien_so,o,su_co,thao_tac_truoc,ky_vong_ket_qua,ky_vong_ly_do,ky_vong_nguon,ghi_chu
+1,in,A,99H142121,A1,,,vao,,server,
+2,in,B,99H143121,A2,,,vao,,server,
+3,in,C,99AB64359,B1,,,vao,,server,
+4,out,A,99H142121,,,,ra,,server,
+5,in,D,43A12345,A3,,,vao,,server,
+6,out,B,99H143121,,,,ra,,server,
+7,in,E,99H145219,A1,,,vao,,server,
+8,in,F,15A67890,B2,server_tat,TAT server_alpr.py truoc luot (cho LocalALPR san sang),vao,,local,
+9,out,C,99AB64359,,server_tat,server van tat,ra,,local,
+10,out,D,43A12345,,server_bat_lai,BAT lai server_alpr.py truoc luot,ra,,server,ve nguon laptop toi da 30 s
+11,in,A,99H142121,A2,kich_hoat_lap,de xe dung yen truoc cam bien,vao+bo_qua,repeat,server,ky vong log: Bo qua kich hoat lap lai
+12,in,E,99H145219,,thao_tac_sai,E dang trong bai,tu_choi,inside,server,
+13,out,C,99AB64359,,thao_tac_sai,C khong trong bai,tu_choi,notinside,server,
+14,in,B,99H143121,,che_bien,che bien so,tu_choi,unreadable,server,loai khoi danh gia bien so
+15,in,B,99H143121,A3,hybrid_dung,DUNG parking_hybrid.py truoc luot,vao,,server,dashboard bao do; gan o khi hybrid chay lai
+16,out,F,15A67890,,hybrid_dung,hybrid van dung,ra,,server,
+17,in,C,99AB64359,B1,hybrid_bat_lai,BAT lai parking_hybrid.py truoc luot,vao,,server,slots_online tro lai; o hien dung
+18,out,A,99H142121,,,,ra,,server,
+19,out,E,99H145219,,,,ra,,server,
+20,out,B,99H143121,,,,ra,,server,ket thuc: bai con C
