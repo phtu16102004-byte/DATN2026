@@ -1,0 +1,11 @@
+﻿chi_so,ti_le,so_luot
+luot dung ket qua,1.0,20
+dung bien so,1.0,19
+dung nguon ALPR,1.0,20
+dung o do,1.0,9
+phi dung,1.0,8
+cam bien -> mo cong (tat ca) ms TB/P95/max,3391 / 8037 / 9196,17
+cam bien -> mo cong (binh thuong) ms TB/P95/max,2637 / 2778 / 2817,10
+cam bien -> mo cong (co su co) ms TB/P95/max,4469 / 8761 / 9196,7
+nhan dien (server) ms TB/P95/max,1647 / 2796 / 2915,18
+nhan dien (local) ms TB/P95/max,7347 / 8000 / 8072,2

@@ -1,0 +1,21 @@
+﻿luot,cong,xe,su_co,ky_vong,thuc_te,dung_ket_qua,bien_ky_vong,bien_doc,dung_bien,nguon_ky_vong,nguon,dung_nguon,o_ky_vong,o_gan,dung_o,phi,phi_ky_vong,dung_phi,so_lan_doc,ms_on_dinh,ms_nhan_dien,ms_den_mo_cong,ms_tong,thoi_gian
+1,in,A,,vao,vao,True,99H142121,99H142121,True,server,server,True,A1,A1,True,,,,1,403.0,1563.0,2730.0,10098.0,2026-12-02 21:54:00.260
+2,in,B,,vao,vao,True,99H143121,99H143121,True,server,server,True,A2,A2,True,,,,1,403.0,1623.0,2817.0,9891.0,2026-12-02 21:55:52.354
+3,in,C,,vao,vao,True,99AB64359,99AB64359,True,server,server,True,B1,B1,True,,,,1,403.0,1520.0,2703.0,7670.0,2026-12-02 21:56:47.289
+4,out,A,,ra,ra,True,99H142121,99H142121,True,server,server,True,,,,2000,2000,True,1,403.0,1327.0,2456.0,10177.0,2026-12-02 21:57:43.334
+5,in,D,,vao,vao,True,43A12345,43A12345,True,server,server,True,A3,A3,True,,,,1,403.0,1479.0,2605.0,6564.0,2026-12-02 21:58:23.755
+6,out,B,,ra,ra,True,99H143121,99H143121,True,server,server,True,,,,2000,2000,True,1,403.0,1441.0,2566.0,6724.0,2026-12-02 21:59:00.992
+7,in,E,,vao,vao,True,99H145219,99H145219,True,server,server,True,A1,A1,True,,,,1,406.0,1555.0,2682.0,10302.0,2026-12-02 21:59:41.368
+8,in,F,server_tat,vao,vao,True,15A67890,15A67890,True,local,local,True,B2,B2,True,,,,1,402.0,8072.0,9196.0,13104.0,2026-12-02 22:01:13.852
+9,out,C,server_tat,ra,ra,True,99AB64359,99AB64359,True,local,local,True,,,,3000,3000,True,1,404.0,6622.0,7747.0,11003.0,2026-12-02 22:02:11.671
+10,out,D,server_bat_lai,ra,ra,True,43A12345,43A12345,True,server,server,True,,,,2500,2500,True,1,403.0,2775.0,3903.0,8061.0,2026-12-02 22:03:08.951
+11,in,A,kich_hoat_lap,vao+bo_qua (repeat),vao + bo_qua,True,99H142121,99H142121,True,server,server,True,A2,A2,True,,,,1,403.0,1480.0,2616.0,10337.0,2026-12-02 22:04:06.896
+12,in,E,thao_tac_sai,tu_choi (inside),tu_choi (inside),True,99H145219,99H145219,True,server,server,True,,,,,,,1,404.0,1551.0,nan,1966.0,2026-12-02 22:05:11.881
+13,out,C,thao_tac_sai,tu_choi (notinside),tu_choi (notinside),True,99AB64359,99AB64359,True,server,server,True,,,,,,,1,403.0,1561.0,nan,1975.0,2026-12-02 22:06:10.763
+14,in,B,che_bien,tu_choi (unreadable),tu_choi (unreadable),True,99H143121,,,server,server,True,,,,,,,3,405.0,2915.0,nan,3331.0,2026-12-02 22:08:17.608
+15,in,B,hybrid_dung,vao,vao + bo_qua,True,99H143121,99H143121,True,server,server,True,A3,A3,True,,,,1,404.0,1244.0,2375.0,4577.0,2026-12-02 22:10:46.744
+16,out,F,hybrid_dung,ra,ra,True,15A67890,15A67890,True,server,server,True,,,,5500,5500,True,1,402.0,1554.0,2685.0,7644.0,2026-12-02 22:12:11.670
+17,in,C,hybrid_bat_lai,vao,vao + bo_qua,True,99AB64359,99AB64359,True,server,server,True,B1,B1,True,,,,1,405.0,1629.0,2762.0,4964.0,2026-12-02 22:13:42.382
+18,out,A,,ra,ra,True,99H142121,99H142121,True,server,server,True,,,,5500,5500,True,1,403.0,1344.0,2468.0,5826.0,2026-12-02 22:14:41.082
+19,out,E,,ra,ra,True,99H145219,99H145219,True,server,server,True,,,,8000,8000,True,1,405.0,1577.0,2707.0,5813.0,2026-12-02 22:15:12.096
+20,out,B,,ra,ra,True,99H143121,99H143121,True,server,server,True,,,,2500,2500,True,1,403.0,1505.0,2632.0,5436.0,2026-12-02 22:15:46.837
