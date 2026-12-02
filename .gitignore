@@ -22,6 +22,8 @@ frames_test/
 !/system_test/README.md
 !/system_test/1F_ket_qua.md
 !/system_test/anh_1F/
+!/system_test/kich_ban.csv
+!/system_test/ket_qua_20_luot.md
 
 # --- File nhay cam / sinh ra khi chay (bien so, gio vao ra, phi) ---
 .env

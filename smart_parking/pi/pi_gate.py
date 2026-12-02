@@ -246,6 +246,34 @@ class AlprLogger:
                             bool(res.get("reliable", False)), time_ms, source, rec_ms, note])
 
 
+TIMING_HEADER = ["thoi_gian", "cong", "bien_so", "ket_qua", "ly_do", "o", "nguon_alpr", "so_lan_doc",
+                 "ms_on_dinh", "ms_nhan_dien", "ms_den_mo_cong", "ms_tong", "phi",
+                 "server_online", "slots_online", "cho_trong"]
+# ket_qua: vao | ra | tu_choi | bo_qua (kích hoạt lặp lại) | gan_o (biển được gán cho ô; ms_tong = từ lúc xe vào)
+# ms_on_dinh: cảm biến báo có xe -> hết thời gian chống rung; ms_nhan_dien: chụp + nhận diện (mọi lần đọc);
+# ms_den_mo_cong: cảm biến -> lệnh mở barrier; ms_tong: cảm biến -> barrier đóng lại (từ chối/bỏ qua: -> lúc quyết định)
+
+
+class TimingLogger:
+    """Ghi timing.csv (nối tiếp, an toàn đa luồng). Dùng chung cho luồng cổng và luồng hỏi /slots."""
+    def __init__(self, csv_file):
+        self.csv_file = csv_file
+        self.lock = threading.Lock()
+
+    def write(self, **row):
+        row.setdefault("thoi_gian", datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3])
+        with self.lock:
+            is_new = not os.path.exists(self.csv_file)
+            with open(self.csv_file, "a", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                if is_new:
+                    w.writerow(TIMING_HEADER)
+                w.writerow(["" if row.get(k) is None else row.get(k) for k in TIMING_HEADER])
+
+
+TIMING = None      # TimingLogger, gán trong main()
+
+
 # ---------- Tiện ích ----------
 def edit_distance(a, b):
     prev = list(range(len(b) + 1))
@@ -575,6 +603,11 @@ class State:
                     was = self.prev_occ.get(n, False)
                     if now and not was and self.pending:
                         self.slot_plate[n] = self.pending.pop(0)
+                        if TIMING:
+                            p = self.slot_plate[n]
+                            t_in = self.inside.get(p)
+                            TIMING.write(cong="slot", bien_so=p, ket_qua="gan_o", o=n,
+                                         ms_tong=round((time.time() - t_in) * 1000) if t_in else None)
                     elif was and not now:
                         self.slot_plate.pop(n, None)
             self.prev_occ = occ
@@ -825,6 +858,23 @@ class GateController:
         self.hw, self.state, self.db, self.reader = hw, state, db, reader
         self.last_pass = {"in": ("", 0.0), "out": ("", 0.0)}   # (biển, lúc barrier đóng xong) của xe vừa qua mỗi cổng
         self.prev_status = None                                  # dòng trạng thái trước lần nhận diện đang xử lý
+        self.trip = {}                                           # mốc thời gian (perf_counter) của lượt đang xử lý
+
+    def record(self, gate, ket_qua, plate="", ly_do="", res=None, phi=None):
+        """Ghi 1 dòng timing.csv cho lượt đang xử lý (gọi khi vào/ra xong, từ chối hoặc bỏ qua)."""
+        if not TIMING:
+            return
+        tr, now = self.trip, time.perf_counter()
+
+        def ms(a, b):
+            return round((tr[b] - tr[a]) * 1000) if a in tr and b in tr else None
+        tr.setdefault("end", now)
+        TIMING.write(cong=gate, bien_so=plate, ket_qua=ket_qua, ly_do=ly_do,
+                     nguon_alpr=(res or {}).get("source", ""), so_lan_doc=tr.get("attempts"),
+                     ms_on_dinh=ms("ir", "stable"), ms_nhan_dien=ms("stable", "read"),
+                     ms_den_mo_cong=ms("ir", "open"), ms_tong=ms("ir", "end"), phi=phi,
+                     server_online=self.reader.server_online, slots_online=self.state.slots_fresh(),
+                     cho_trong=self.state.free_slots())
 
     def is_repeat(self, gate, plate, res):
         """Cảm biến kích hoạt lại bởi chính xe vừa qua cổng này trong REPEAT_IGNORE_SECONDS -> bỏ qua.
@@ -840,6 +890,7 @@ class GateController:
     def ignore_repeat(self, gate, cand):
         """Không từ chối, không đổi dashboard; chỉ ghi log rồi chờ xe rời cảm biến."""
         print(f"[GATE] Bo qua kich hoat lap lai {cand} ({'vao' if gate == 'in' else 'ra'})")
+        self.record(gate, "bo_qua", cand, "repeat", self.trip.get("res"))
         prev = self.prev_status
         if prev:
             with self.state.lock:
@@ -874,8 +925,18 @@ class GateController:
 
     def read_plate(self, gate, matcher, attempts=None):
         """Chụp và nhận diện tối đa `attempts` lần (mặc định MAX_ATTEMPTS)."""
+        self.trip["attempts"] = 0
+        try:
+            out = self._read_plate(gate, matcher, attempts)
+            self.trip["res"] = out[2]
+            return out
+        finally:
+            self.trip["read"] = time.perf_counter()
+
+    def _read_plate(self, gate, matcher, attempts=None):
         status, res, last_frame = "unreadable", {}, None
         for _ in range(attempts or cfg.MAX_ATTEMPTS):
+            self.trip["attempts"] = self.trip.get("attempts", 0) + 1
             frame = self.hw.capture(gate)
             if frame is None:                          # camera hỏng: không gửi ảnh lên server
                 status = "nocamera"
@@ -901,14 +962,18 @@ class GateController:
         with self.state.lock:
             self.state.gate[gate] = "Đang mở"
         self.hw.move_barrier(gate, True)
+        self.trip["open"] = time.perf_counter()
         self.hw.wait_clear(gate, cfg.BARRIER_OPEN_SECONDS)
         time.sleep(cfg.CLOSE_DELAY)
         self.hw.move_barrier(gate, False)
+        self.trip["end"] = time.perf_counter()
         with self.state.lock:
             self.state.gate[gate] = "Đóng"
 
-    def deny(self, gate, msg):
-        """Từ chối: báo lên giao diện, chờ xe rời cảm biến rồi nghỉ một chút để khỏi gọi server liên tục."""
+    def deny(self, gate, msg, reason="", plate=""):
+        """Từ chối: báo lên giao diện, chờ xe rời cảm biến rồi nghỉ một chút để khỏi gọi server liên tục.
+        reason: mã lý do (khóa của MESSAGES) để ghi timing.csv."""
+        self.record(gate, "tu_choi", plate, reason, self.trip.get("res"))
         with self.state.lock:
             self.state.info["status_msg"] = msg
             self.state.info["status_ok"] = False
@@ -925,12 +990,13 @@ class GateController:
         self.state.set_snap("in", frame, shown, res.get("source", ""))
 
         if status != "ok":
-            return self.deny("in", f"Cổng vào từ chối ({shown}): {MESSAGES.get(status, status)}")
+            return self.deny("in", f"Cổng vào từ chối ({shown}): {MESSAGES.get(status, status)}", status,
+                             res.get("plate", ""))
 
         if plate in self.state.inside:
-            return self.deny("in", f"Từ chối ({plate}): {MESSAGES['inside']}")
+            return self.deny("in", f"Từ chối ({plate}): {MESSAGES['inside']}", "inside", plate)
         if self.state.free_slots() <= 0:
-            return self.deny("in", f"Từ chối ({plate}): {MESSAGES['full']}")
+            return self.deny("in", f"Từ chối ({plate}): {MESSAGES['full']}", "full", plate)
 
         now = time.time()
         final_plate = plate
@@ -948,6 +1014,7 @@ class GateController:
         print(f"[XE VAO] {final_plate} lúc {fmt_time(now)}")
         self.pass_barrier("in")
         self.last_pass["in"] = (final_plate, time.time())
+        self.record("in", "vao", final_plate, "", res)
 
     def checkout(self, plate, now):
         t_in = self.state.inside[plate]
@@ -965,6 +1032,7 @@ class GateController:
             self.state.info["status_msg"] = f"Xe {plate} ra bãi - Phí: {fmt_money(fee)}"
             self.state.info["status_ok"] = True
         print(f"[XE RA] {plate} | Phí: {fmt_money(fee)}")
+        return fee
 
     def handle_exit(self):
         plate, status, res, frame = self.read_plate("out", self.match_exit)
@@ -975,12 +1043,14 @@ class GateController:
         self.state.set_snap("out", frame, shown, res.get("source", ""))
 
         if status != "ok":
-            return self.deny("out", f"Cổng ra từ chối ({shown}): {MESSAGES.get(status, status)}")
+            return self.deny("out", f"Cổng ra từ chối ({shown}): {MESSAGES.get(status, status)}", status,
+                             res.get("plate", ""))
 
         now = time.time()
-        self.checkout(plate, now)
+        fee = self.checkout(plate, now)
         self.pass_barrier("out")
         self.last_pass["out"] = (plate, time.time())
+        self.record("out", "ra", plate, "", res, fee)
 
     def toggle_gate(self, gate):
         """THỦ CÔNG: chỉ điều khiển servo (bấm 1 lần mở, bấm lần nữa đóng).
@@ -1023,7 +1093,11 @@ class GateController:
                 self.state.info["status_ok"] = False
         self.close_open_gates()
         for gate, fn in (("out", self.handle_exit), ("in", self.handle_entry)):
-            if self.hw.ir(gate) and self.stable(gate):
+            if not self.hw.ir(gate):
+                continue
+            t_ir = time.perf_counter()
+            if self.stable(gate):
+                self.trip = {"ir": t_ir, "stable": time.perf_counter()}
                 with self.state.lock:
                     # giữ dòng trạng thái cũ để khôi phục nếu đây là kích hoạt lặp lại (ignore_repeat)
                     self.prev_status = (self.state.info["status_msg"], self.state.info["status_ok"])
@@ -1466,6 +1540,8 @@ def main():
     print(f"[INFO] Che do ALPR: {args.alpr} (nap du phong: {cfg.ALPR_PRELOAD}) | Server: {cfg.SERVER_URL} "
           f"| Model local: {args.model}")
 
+    global TIMING
+    TIMING = TimingLogger(getattr(cfg, "TIMING_CSV", "timing.csv"))
     state, db = State(), DB(cfg.DB_FILE)
     state.reader = reader
     for plate, t_in in db.open_sessions():

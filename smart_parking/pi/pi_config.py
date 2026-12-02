@@ -51,6 +51,7 @@ TOTAL_SLOTS = 6
 FEE_PER_MINUTE = 500    # đồng / phút (demo; đổi theo ý bạn)
 FREE_MINUTES = 0        # số phút đầu miễn phí
 DB_FILE = "parking.db"
+TIMING_CSV = "timing.csv"   # mỗi lần cảm biến kích hoạt + mỗi lần gán biển cho ô ghi 1 dòng (đánh giá toàn hệ thống)
 
 # --- Thời gian (giây) ---
 DEBOUNCE_SECONDS = 0.4      # cảm biến phải báo liên tục chừng này mới tính là có xe

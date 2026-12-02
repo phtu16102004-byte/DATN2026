@@ -70,6 +70,9 @@ Kết quả train biển số (epoch 50): P 0.985, R 0.990, mAP50 0.993, mAP50-9
   - `eval_alpr_log.csv` (cả 2 nguồn) + ảnh `debug/` (`_crop`, `_full`, `_miss`): Thời gian, Ảnh toàn cảnh, Ảnh cắt biển, Pred
     (biển | NONE | UNREADABLE | SERVER_ERROR), True (điền tay), OCR_Conf, YOLO_Conf, Đáng tin, Thời gian (ms) tổng, Nguồn,
     Thời gian nhận diện (ms), Ghi chú. Tiêu đề cũ khác -> tự đổi tên thành `eval_alpr_log_cu.csv`.
+  - `timing.csv` (`TIMING_CSV`): 1 dòng mỗi lần cảm biến kích hoạt (ket_qua vao|ra|tu_choi|bo_qua, ly_do = khóa MESSAGES
+    hoặc repeat) + 1 dòng `gan_o` khi biển được gán cho ô; cột ms_on_dinh, ms_nhan_dien, ms_den_mo_cong, ms_tong, phi,
+    server_online, slots_online, cho_trong. Kịch bản thử 20 lượt: `system_test/kich_ban.csv`.
 - **parking_slots.py / parking_hybrid.py** (Pi, cổng 5001, chỉ khi `--serve`):
   - `GET /slots` → `{mode:"roi-only"|"hybrid", slots:{A1:{occupied, pending, ratio}}, free, total, [yolo_calls], ts}`
   - `GET /` web hiệu chỉnh; `GET /slots_geometry` → `{board:[W,H], slots:{A1:[x1,y1,x2,y2] cm}}`
